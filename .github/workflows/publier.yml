@@ -1,0 +1,80 @@
+# Publication automatique d'une version de Concord.
+#
+# Se déclenche quand tu envoies une étiquette (tag) "v…" sur GitHub, par exemple v0.2.0
+# (le script ./publier.sh s'en occupe pour toi).
+#
+# Ce que fait ce fichier, sur les serveurs de GitHub (gratuit pour un dépôt public) :
+#   1. vérifie que l'étiquette correspond bien au numéro de version de Cargo.toml ;
+#   2. compile Concord pour Mac Apple Silicon (M1/M2/M3…) et pour Mac Intel ;
+#   3. SIGNE les mises à jour avec ta clé privée (secrets GitHub) ;
+#   4. crée la "release" GitHub avec le .dmg à télécharger, les fichiers de mise à jour
+#      et le fichier latest.json que les applis installées vont lire.
+
+name: Publier une version
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  publier:
+    permissions:
+      contents: write # pour créer la release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cible: aarch64-apple-darwin # Mac Apple Silicon
+          - cible: x86_64-apple-darwin # Mac Intel
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier que l'étiquette = la version de Cargo.toml
+        shell: bash
+        run: |
+          version_cargo=$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
+          if [ "v${version_cargo}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::L'étiquette est ${GITHUB_REF_NAME} mais Cargo.toml dit ${version_cargo}. Utilise ./publier.sh pour éviter ça."
+            exit 1
+          fi
+
+      - name: Lire les notes de version (NOTES.md)
+        id: notes
+        shell: bash
+        run: |
+          {
+            echo 'texte<<FIN_DES_NOTES'
+            cat NOTES.md
+            echo
+            echo 'FIN_DES_NOTES'
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.cible }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - run: npm install
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Concord ${{ github.ref_name }}"
+          releaseBody: ${{ steps.notes.outputs.texte }}
+          releaseDraft: false
+          prerelease: false
+          args: --target ${{ matrix.cible }}

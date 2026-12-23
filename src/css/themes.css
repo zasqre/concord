@@ -1,0 +1,85 @@
+/* =========================================================
+   Thèmes : chaque thème est un simple jeu de variables.
+   Pour en créer un nouveau, copie un bloc, change les couleurs,
+   puis ajoute-le dans la liste THEMES de js/themes.js.
+   Tout est plat : pas de dégradé, pas de verre, pas de halo.
+   ========================================================= */
+
+/* ---------- Ivoire (par défaut) : papier crème, encre et corail ---------- */
+:root,
+[data-theme="ivoire"] {
+  color-scheme: light;
+  --fond: #faf9f5;            /* page */
+  --fond-2: #f3f0e7;          /* barre latérale */
+  --champ: #ffffff;           /* champs de saisie */
+  --flottant: #fffdf9;        /* fenêtres qui flottent au-dessus */
+  --voile: rgba(20, 20, 19, 0.4);
+
+  --texte: #141413;
+  --texte-doux: #55534b;
+  --texte-faible: #6b6a63;
+
+  --survol: rgba(20, 20, 19, 0.06);
+  --bordure: #e3dfd3;
+  --bordure-forte: #cfc9b8;
+  --ombre-flottant: 0 14px 36px -14px rgba(20, 20, 19, 0.3);
+
+  --accent: #cc785c;          /* corail : remplissages */
+  --accent-texte: #b5573c;    /* corail assombri : texte et traits sur le papier */
+  --sur-accent: #141413;      /* texte posé sur le corail */
+  --focus: rgba(204, 120, 92, 0.4);
+  --selection: rgba(204, 120, 92, 0.3);
+
+  --logo-a: #141413;
+  --logo-b: #cc785c;
+
+  --pseudo-s: 48%; --pseudo-l: 31%;       /* couleur du pseudo, selon le nom */
+  --av-s: 46%; --av-l: 82%; --av-t: 22%;  /* avatar : fond, puis lettre */
+
+  --danger: #b3261e;
+  --succes: #4f8a55;
+  --defile: rgba(20, 20, 19, 0.16);
+  --defile-fort: rgba(20, 20, 19, 0.3);
+
+  --toast-fond: #141413;
+  --toast-texte: #faf9f5;
+}
+
+/* ---------- Encre : le même dessin, en sombre et chaud ---------- */
+[data-theme="encre"] {
+  color-scheme: dark;
+  --fond: #1c1b18;
+  --fond-2: #141311;
+  --champ: #24231f;
+  --flottant: #262521;
+  --voile: rgba(0, 0, 0, 0.55);
+
+  --texte: #f1eee4;
+  --texte-doux: #bdb8a8;
+  --texte-faible: #9a9588;
+
+  --survol: rgba(241, 238, 228, 0.07);
+  --bordure: #34322c;
+  --bordure-forte: #4a473e;
+  --ombre-flottant: 0 14px 40px -14px rgba(0, 0, 0, 0.7);
+
+  --accent: #d98a6d;
+  --accent-texte: #e59a7d;
+  --sur-accent: #141413;
+  --focus: rgba(217, 138, 109, 0.45);
+  --selection: rgba(217, 138, 109, 0.35);
+
+  --logo-a: #f1eee4;
+  --logo-b: #d98a6d;
+
+  --pseudo-s: 55%; --pseudo-l: 72%;
+  --av-s: 30%; --av-l: 30%; --av-t: 88%;
+
+  --danger: #ff8a80;
+  --succes: #7bc182;
+  --defile: rgba(241, 238, 228, 0.18);
+  --defile-fort: rgba(241, 238, 228, 0.32);
+
+  --toast-fond: #f1eee4;
+  --toast-texte: #141413;
+}

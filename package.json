@@ -1,0 +1,13 @@
+{
+  "name": "concord",
+  "private": true,
+  "description": "Concord, une messagerie de salons (interface web + moteur Rust Tauri)",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build --config src-tauri/tauri.local.json"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

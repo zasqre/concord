@@ -1,0 +1,6 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+.DS_Store
+# Ta clé privée de signature ne doit JAMAIS être envoyée sur GitHub.
+*.key

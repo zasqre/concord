@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="ivoire">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Concord</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/themes.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/animations.css">
+</head>
+<body>
+
+  <!-- Zone pour déplacer la fenêtre (macOS : la barre de titre est transparente) -->
+  <div class="glisse" data-tauri-drag-region></div>
+
+  <!-- Découpe du logo : sert à faire passer l'anneau de gauche par-dessus l'autre, en haut -->
+  <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <clipPath id="logo-haut"><rect x="0" y="0" width="128" height="64"/></clipPath>
+    </defs>
+  </svg>
+
+  <!-- Le logo : deux anneaux entrelacés (celui de gauche passe dessus en haut, dessous en bas) -->
+  <template id="tpl-logo">
+    <svg class="logo-svg" viewBox="0 0 128 128" aria-hidden="true">
+      <circle class="anneau a" cx="49" cy="64" r="27"/>
+      <circle class="anneau b" cx="79" cy="64" r="27"/>
+      <circle class="anneau a" cx="49" cy="64" r="27" clip-path="url(#logo-haut)"/>
+    </svg>
+  </template>
+
+  <main id="app">
+
+    <!-- ===== ÉCRAN DE CONNEXION ===== -->
+    <section id="ecran-connexion" class="ecran ecran-connexion" hidden>
+      <!-- À gauche : les deux anneaux, très grands, et le nom -->
+      <div class="accueil" aria-hidden="true">
+        <div class="logo logo-geant" data-logo></div>
+        <div class="accueil-mot">Concord</div>
+      </div>
+
+      <form id="form-connexion" class="carte-connexion" autocomplete="off" novalidate>
+        <div class="logo logo-grand" data-logo></div>
+        <h1>Choisis ton pseudo</h1>
+        <p class="doux">Il s'affichera à côté de tes messages.</p>
+
+        <label class="champ-etiquette" for="pseudo">Pseudo</label>
+        <input id="pseudo" class="champ" type="text" maxlength="20" placeholder="ex : Alex" spellcheck="false">
+        <p id="erreur-connexion" class="erreur" hidden>Le pseudo ne peut pas être vide.</p>
+
+        <button type="submit" class="bouton bouton-plein" id="bouton-entrer">
+          <span>Entrer</span><span class="ico" data-icone="fleche"></span>
+        </button>
+
+        <div class="themes-rapides">
+          <span class="etiquette">Apparence</span>
+          <div id="themes-rapides" role="group" aria-label="Choisir un thème" style="display: contents"></div>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===== ÉCRAN DE CHAT ===== -->
+    <section id="ecran-chat" class="ecran ecran-chat" hidden>
+
+      <aside class="barre">
+        <header class="marque">
+          <div class="logo logo-petit" id="logo-barre" data-logo></div>
+          <div class="marque-texte">
+            <strong>Concord</strong>
+            <span id="pastille-version" class="pastille">v…</span>
+          </div>
+        </header>
+
+        <div class="titre-section">
+          <span>Salons</span>
+          <button type="button" class="bouton-rond petit" id="bouton-nouveau-salon" aria-label="Créer un salon" aria-expanded="false">
+            <span class="ico" data-icone="plus"></span>
+          </button>
+        </div>
+
+        <form id="form-salon" class="nouveau-salon" autocomplete="off">
+          <input id="nom-salon" class="champ" type="text" maxlength="24" placeholder="nom-du-salon" spellcheck="false" aria-label="Nom du nouveau salon">
+          <button type="submit" class="bouton petit">Créer</button>
+        </form>
+
+        <nav id="liste-salons" class="liste-salons" aria-label="Salons"></nav>
+
+        <footer class="profil">
+          <div id="profil-avatar"></div>
+          <div class="profil-infos">
+            <strong id="profil-nom"></strong>
+            <span class="en-ligne">En ligne</span>
+          </div>
+          <button type="button" class="bouton-rond" id="bouton-reglages" aria-label="Ouvrir les réglages">
+            <span class="ico" data-icone="reglages"></span>
+          </button>
+        </footer>
+      </aside>
+
+      <section class="principal">
+        <header class="entete">
+          <div class="entete-titre">
+            <h2><span class="hash" aria-hidden="true">#</span><span id="titre-salon"></span></h2>
+            <p id="sous-titre-salon" class="doux"></p>
+          </div>
+          <div class="entete-droite">
+            <button type="button" class="pile-avatars" id="bouton-membres" aria-label="Voir les membres" aria-expanded="false"></button>
+          </div>
+          <div id="popover-membres" class="popover" hidden>
+            <h3>Membres</h3>
+            <ul id="liste-membres"></ul>
+          </div>
+        </header>
+
+        <div id="messages" class="messages" aria-live="polite"></div>
+
+        <form id="form-message" class="saisie" autocomplete="off">
+          <input id="texte-message" type="text" placeholder="Écrire un message…" spellcheck="true">
+          <button type="submit" id="bouton-envoyer" class="envoyer" aria-label="Envoyer" disabled>
+            <span class="ico" data-icone="envoyer"></span>
+          </button>
+        </form>
+      </section>
+
+    </section>
+  </main>
+
+  <!-- ===== CARTE DE MISE À JOUR (avec le logo) ===== -->
+  <aside id="maj" class="maj panneau" data-etat="dispo" hidden aria-live="polite">
+    <div class="maj-logo">
+      <svg class="maj-anneau" viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="piste" cx="60" cy="60" r="52"/>
+        <circle class="progres" id="maj-progres" cx="60" cy="60" r="52"/>
+      </svg>
+      <div class="logo" data-logo></div>
+    </div>
+    <div class="maj-corps">
+      <strong id="maj-titre">Mise à jour disponible</strong>
+      <p id="maj-texte" class="doux"></p>
+      <p id="maj-notes" class="maj-notes"></p>
+      <div class="maj-actions">
+        <button type="button" class="bouton petit" id="maj-installer">Installer maintenant</button>
+        <button type="button" class="bouton petit secondaire" id="maj-plus-tard">Plus tard</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===== RÉGLAGES ===== -->
+  <div id="voile" class="voile" hidden>
+    <section class="modale panneau" role="dialog" aria-modal="true" aria-labelledby="titre-reglages">
+      <header class="modale-tete">
+        <h2 id="titre-reglages">Réglages</h2>
+        <button type="button" class="bouton-rond" id="fermer-reglages" aria-label="Fermer">
+          <span class="ico" data-icone="croix"></span>
+        </button>
+      </header>
+
+      <div class="modale-corps">
+        <section class="bloc">
+          <h3>Apparence</h3>
+          <div class="themes" id="themes" role="radiogroup" aria-label="Thème"></div>
+        </section>
+
+        <section class="bloc">
+          <h3>Animations</h3>
+          <label class="interrupteur">
+            <input type="checkbox" id="option-animations" checked>
+            <span class="piste-inter"></span>
+            <span>Activer les animations</span>
+          </label>
+        </section>
+
+        <section class="bloc">
+          <h3>Mises à jour</h3>
+          <p class="doux" id="texte-version"></p>
+          <div class="ligne">
+            <button type="button" class="bouton secondaire" id="bouton-verifier">
+              <span class="ico" data-icone="actualiser"></span><span>Rechercher une mise à jour</span>
+            </button>
+            <span id="etat-maj" class="doux"></span>
+          </div>
+        </section>
+
+        <section class="bloc">
+          <h3>Données</h3>
+          <p class="doux">Tes salons sont enregistrés dans ce dossier :</p>
+          <code id="dossier-donnees" class="code">—</code>
+        </section>
+      </div>
+
+      <footer class="modale-pied">
+        <button type="button" class="bouton secondaire danger" id="bouton-deconnexion">
+          <span class="ico" data-icone="power"></span><span>Se déconnecter</span>
+        </button>
+      </footer>
+    </section>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <!-- Rideau : le logo apparaît à chaque changement important -->
+  <div id="rideau" class="rideau intro">
+    <div class="rideau-logo logo" data-logo></div>
+    <div class="mot" id="mot" aria-hidden="true"></div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
