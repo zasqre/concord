@@ -106,6 +106,11 @@
             <p id="sous-titre-salon" class="doux"></p>
           </div>
           <div class="entete-droite">
+            <!-- Petit bouton : n'apparaît que lorsqu'une mise à jour est disponible -->
+            <button type="button" class="bouton-maj" id="bouton-maj" hidden>
+              <span class="ico" data-icone="telecharger"></span>
+              <span id="bouton-maj-texte">Mise à jour</span>
+            </button>
             <button type="button" class="pile-avatars" id="bouton-membres" aria-label="Voir les membres" aria-expanded="false"></button>
           </div>
           <div id="popover-membres" class="popover" hidden>

@@ -7,6 +7,7 @@ const ICONES = {
   power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10"/>',
   corbeille: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>',
   fleche: '<path d="M5 12h14M12 5l7 7-7 7"/>',
+  telecharger: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
   actualiser: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
 };
 

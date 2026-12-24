@@ -319,6 +319,22 @@ html.mac .entete { padding-top: 40px; }
 .envoyer:disabled { background: var(--survol); color: var(--texte-faible); cursor: default; }
 
 /* =========================================================
+   Petit bouton « Mise à jour » (en-tête)
+   ========================================================= */
+.bouton-maj {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 34px; padding: 0 14px 0 11px;
+  border: 1.5px solid transparent; border-radius: 17px;
+  background: var(--accent); color: var(--sur-accent);
+  font-size: 14px; font-weight: 700; white-space: nowrap;
+  transition: background-color 0.15s, transform 0.1s;
+}
+.bouton-maj[hidden] { display: none; }
+.bouton-maj:hover { background: color-mix(in srgb, var(--accent) 88%, var(--texte)); }
+.bouton-maj:active { transform: translateY(1px); }
+.bouton-maj .ico { width: 17px; height: 17px; }
+
+/* =========================================================
    Carte de mise à jour
    ========================================================= */
 .maj {
@@ -462,6 +478,8 @@ html.mac .maj { top: 46px; }
 /* ---------- Petits écrans ---------- */
 @media (max-width: 900px) {
   .ecran-chat { grid-template-columns: 240px minmax(0, 1fr); }
+  .bouton-maj { padding: 0 11px; }
+  #bouton-maj-texte { display: none; } /* petit écran : l'icône seule, l'info-bulle dit le reste */
   .salon-heure { display: none; }
   .entete { padding-left: 24px; padding-right: 24px; }
   .messages { padding-left: 24px; padding-right: 24px; }
