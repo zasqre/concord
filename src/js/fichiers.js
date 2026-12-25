@@ -39,6 +39,16 @@ async function plafond() {
   return maxOctets;
 }
 
+/** Écrit la limite d'envoi près du trombone (infobulle et lecteurs d'écran) : on ne découvre plus la limite par une erreur. */
+async function afficherLimite() {
+  const max = await plafond();
+  const texte = `Joindre un fichier ou une photo (${formatTaille(max)} au maximum par fichier ; les photos sont réduites toutes seules)`;
+  const b = $("#bouton-joindre");
+  b.title = texte;
+  b.setAttribute("aria-label", texte);
+  if (enAttente.length) prevenir(); // le bandeau des pièces rappelle aussi la limite
+}
+
 /* ---------- Nettoyage des photos ---------- */
 async function nettoyerImage(fichier) {
   const bitmap = await createImageBitmap(fichier, { imageOrientation: "from-image" });
@@ -113,7 +123,8 @@ function dessinerBandeau() {
     iconeEl("fichier"),
     el("span", { classe: "piece-nom", texte: p.nom, title: p.nom }),
     el("span", { classe: "piece-etat doux", texte: p.etat === "envoi" ? "Envoi…" : p.etat === "erreur" ? p.message : formatTaille(p.taille) }),
-    el("button", { type: "button", classe: "bouton-rond petit", "aria-label": `Retirer ${p.nom}`, title: "Retirer", onClick: () => retirer(p.cle) }, iconeEl("croix")))));
+    el("button", { type: "button", classe: "bouton-rond petit", "aria-label": `Retirer ${p.nom}`, title: "Retirer", onClick: () => retirer(p.cle) }, iconeEl("croix"))),
+    maxOctets ? el("p", { classe: "piece-limite doux petit-texte", texte: `${formatTaille(maxOctets)} au maximum par fichier, ${MAX_PAR_MESSAGE} fichiers par message. Les photos sont réduites avant l'envoi.` }) : null));
 }
 
 /* ---------- Montrer les pièces d'un message ---------- */
@@ -140,6 +151,7 @@ function urlImage(id) {
 export function viderCache() {
   for (const p of cacheImages.values()) p.then((u) => URL.revokeObjectURL(u)).catch(() => {});
   cacheImages.clear();
+  maxOctets = null; // le prochain serveur peut avoir une autre limite
 }
 
 function ouvrirImage(f, url) {
@@ -208,5 +220,8 @@ export function initFichiers() {
     if (fichiers.length) { e.preventDefault(); ajouter(fichiers); }
   });
   // Changer de salon abandonne les fichiers pas encore envoyés (ils sont effacés du serveur au bout d'une heure).
-  D.abonner("salon", () => { if (salonDesPieces !== etat.salonId) { enAttente = []; salonDesPieces = etat.salonId; prevenir(); } });
+  D.abonner("salon", () => {
+    afficherLimite();
+    if (salonDesPieces !== etat.salonId) { enAttente = []; salonDesPieces = etat.salonId; prevenir(); }
+  });
 }

@@ -1,0 +1,228 @@
+/* =========================================================
+   Téléphone (écran de 700 px de large ou moins) : un panneau à la fois.
+   La classe « telephone » est posée sur <html> par js/telephone.js ; « tactile » = pas de souris.
+   Les zones sûres (encoche, barre d'accueil de l'iPhone) viennent de env(safe-area-inset-*).
+   ========================================================= */
+:root {
+  --sa-haut: env(safe-area-inset-top, 0px);
+  --sa-bas: env(safe-area-inset-bottom, 0px);
+  --sa-gauche: env(safe-area-inset-left, 0px);
+  --sa-droite: env(safe-area-inset-right, 0px);
+}
+
+.bouton-retour { display: none; }
+
+html.telephone body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html.telephone *, html.tactile * { -webkit-tap-highlight-color: transparent; }
+/* En dessous de 16 px, Safari zoome sur la page dès qu'on touche un champ. */
+html.telephone input, html.telephone select, html.telephone textarea,
+html.telephone .carte-profil .champ, html.telephone .reglages .champ { font-size: 16px !important; }
+
+/* Le clavier : on ne garde que la partie visible de l'écran (voir telephone.js). */
+html.telephone.clavier #app {
+  position: fixed; left: 0; right: 0; top: var(--decalage-visible, 0px); height: var(--hauteur-visible, 100%);
+}
+
+/* ---------- Écran principal : la liste et la conversation se superposent ---------- */
+html.telephone .ecran-chat {
+  display: flex; flex-direction: column; overflow: hidden; overflow: clip; /* « clip » : même la mise au point d'un champ caché ne peut pas faire défiler l'écran */
+  background: var(--fond-2);
+  padding-left: var(--sa-gauche); padding-right: var(--sa-droite);
+}
+html.telephone .barre { display: contents; }
+
+/* La liste (de haut en bas) : logo, communautés, recherche, salons, appel en cours, profil */
+html.telephone .marque { order: 1; padding: calc(var(--sa-haut) + 14px) 20px 6px; }
+html.telephone .marque-texte strong { font-size: 30px; }
+html.telephone .rail {
+  order: 2; flex: none; flex-direction: row; align-items: center; gap: 10px;
+  padding: 10px 16px 12px; background: transparent; border: 0;
+}
+html.telephone .rail-liste { flex: 1; min-width: 0; flex-direction: row; width: auto; gap: 10px; padding: 4px 2px; overflow-x: auto; overflow-y: hidden; }
+html.telephone .rail-bouton { width: 52px; height: 52px; border-radius: 26px; }
+html.telephone .rail-bouton.actif, html.telephone .rail-bouton:hover { border-radius: 17px; }
+html.telephone .rail-bouton.actif::before, html.telephone .rail-bouton:hover::before { display: none; }
+html.telephone .rail-bouton.actif { box-shadow: 0 0 0 3px var(--fond-2), 0 0 0 5px var(--texte); }
+html.telephone .rail-separateur { width: 2px; height: 30px; }
+html.telephone .recherche-bouton { order: 3; flex: none; width: auto; margin: 0 16px 10px; padding: 12px 14px; font-size: 16px; }
+html.telephone .recherche-bouton kbd { display: none; }
+html.telephone .panneau-barre { order: 4; flex: 1; min-height: 0; padding-left: 16px; }
+html.telephone .panneau-barre > :not(.liste-salons) { margin-right: 16px; }
+html.telephone .barre-vocale { order: 5; flex: none; margin: 0 16px 8px; }
+html.telephone .profil { display: flex; order: 6; flex: none; margin: 0; padding: 10px 16px calc(var(--sa-bas) + 10px); border-top: 1px solid var(--bordure); background: var(--fond-2); }
+html.telephone .profil[hidden] { display: none; }
+
+html.telephone .comm-entete { width: auto; margin-right: 16px; padding: 11px 12px 11px 4px; font-size: 22px; }
+html.telephone .titre-section { padding-bottom: 8px; }
+html.telephone .liste-salons { margin-right: 0; padding: 2px 16px 12px 0; gap: 4px; -webkit-overflow-scrolling: touch; }
+html.telephone .salon { min-height: 58px; padding: 10px 14px 10px 10px; border: 1px solid transparent; border-radius: 16px; background: var(--fond); border-color: var(--bordure); }
+html.telephone .salon.actif { border-color: var(--texte-faible); }
+html.telephone .salon:hover { background: var(--fond); }
+html.telephone .salon-heure { display: block; }
+html.telephone .salon .bouton-rond { width: 40px; height: 40px; }
+html.telephone .nouveau-salon.ouvert { max-height: 120px; flex-wrap: wrap; }
+html.telephone #bouton-nouveau-salon { width: 40px; height: 40px; }
+html.telephone .mp-nouvelle { min-height: 48px; }
+
+/* ---------- La conversation : plein écran, glisse depuis la droite ---------- */
+html.telephone .principal {
+  position: absolute; inset: 0; z-index: 8;
+  background: var(--fond);
+  transform: translateX(0);
+  transition: transform 0.28s cubic-bezier(0.22, 0.8, 0.3, 1), visibility 0s linear 0s;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.08);
+}
+html.telephone .ecran-chat[data-panneau="liste"] .principal { transform: translateX(104%); visibility: hidden; transition: transform 0.28s cubic-bezier(0.22, 0.8, 0.3, 1), visibility 0s linear 0.28s; }
+html.telephone .ecran-chat.sans-glisse .principal, html.sans-anim.telephone .principal { transition: none !important; }
+
+html.telephone .entete {
+  gap: 4px; padding: calc(var(--sa-haut) + 8px) 8px 10px 4px; min-height: 0;
+}
+html.telephone .bouton-retour { display: grid; flex: none; width: 44px; height: 44px; color: var(--texte); }
+html.telephone .bouton-retour .ico { width: 26px; height: 26px; }
+html.telephone .entete-titre { flex: 1; min-width: 0; }
+html.telephone .entete h2 { font-size: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.telephone .entete .doux { margin-top: 2px; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.telephone .entete-droite { flex: none; gap: 2px; }
+html.telephone .entete-droite .bouton-rond { width: 44px; height: 44px; }
+html.telephone .pile-avatars { padding: 6px 8px 6px 14px; min-height: 44px; }
+html.telephone .pile-avatars .avatar { --t: 30px; }
+html.telephone .pile-avatars .avatar:nth-of-type(n+3) { display: none; }
+html.telephone .pile-plus { width: 30px; height: 30px; }
+html.telephone .statut-reseau { font-size: 12px; }
+
+html.telephone .messages { padding: 14px 14px 8px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+html.telephone .msg { gap: 10px; }
+html.telephone .msg-avatar { width: 36px; }
+html.telephone .msg-avatar .avatar { --t: 36px; }
+html.telephone .msg-col { max-width: calc(100% - 48px); }
+html.telephone .msg.moi .msg-col { max-width: 86%; }
+html.telephone .msg-nom { font-size: 15px; }
+html.telephone .bulle { font-size: var(--taille-messages, 16px); }
+html.telephone .citation { margin-left: 14px; margin-right: 14px; }
+
+/* Les boutons d'un message (répondre, réagir…) : une barre qui flotte au-dessus, qu'on fait apparaître en touchant le message. */
+html.telephone .msg-actions {
+  position: absolute; top: -26px; right: 4px; z-index: 4; padding: 3px 6px;
+  background: var(--flottant); border: 1px solid var(--bordure-forte); border-radius: 14px; box-shadow: var(--ombre-flottant);
+  opacity: 0; pointer-events: none; transform: translateY(4px); transition: opacity 0.15s, transform 0.15s;
+}
+html.telephone .msg.suite .msg-actions { top: -22px; }
+html.telephone .msg:hover .msg-actions, html.telephone .msg:focus-within .msg-actions { opacity: 0; pointer-events: none; }
+html.telephone .msg.touche .msg-actions { opacity: 1; pointer-events: auto; transform: none; }
+html.telephone .msg-actions .bouton-rond { width: 40px; height: 40px; }
+html.telephone .msg.touche { background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 12px; }
+
+/* La zone d'écriture : au-dessus de la barre d'accueil de l'iPhone, ou juste au-dessus du clavier. */
+html.telephone .saisie { margin: 6px 12px calc(var(--sa-bas) + 10px); padding: 4px 4px 4px 6px; border-radius: 22px; }
+html.telephone.clavier .saisie { margin-bottom: 8px; }
+html.telephone .saisie input { padding: 10px 0; }
+html.telephone .saisie .joindre { width: 44px; height: 44px; }
+html.telephone .envoyer { width: 44px; height: 44px; }
+html.telephone .bandeau-regles { margin: 6px 12px; }
+html.telephone .pieces-jointes { margin-left: 12px; margin-right: 12px; }
+html.telephone .ligne-frappe { padding-left: 16px; }
+
+/* ---------- Fil de discussion : plein écran par-dessus la conversation ---------- */
+html.telephone .fil { position: absolute; inset: 0; width: 100%; z-index: 30; padding-left: var(--sa-gauche); padding-right: var(--sa-droite); }
+html.telephone .fil-tete { min-height: 0; padding: calc(var(--sa-haut) + 10px) 10px 10px 18px; }
+html.telephone .fil-saisie { padding: 6px 14px calc(var(--sa-bas) + 10px); }
+html.telephone .fil-liste { padding: 14px 14px 8px; }
+html.telephone .fil-msg > .bouton-rond { opacity: 1; }
+
+/* ---------- Fenêtres : elles montent du bas de l'écran ---------- */
+html.telephone .voile { padding: 0; grid-template-columns: minmax(0, 1fr); place-items: end stretch; }
+html.telephone .voile .modale, html.telephone .voile .modale.generique {
+  width: 100% !important; max-width: none !important;
+  max-height: calc(100dvh - var(--sa-haut) - 12px);
+  border-radius: 22px 22px 0 0; border-bottom: 0;
+  padding-bottom: var(--sa-bas);
+}
+html.telephone .voile .modale.generique.large, html.telephone .voile .modale.generique.large.texte-modale,
+html.telephone .voile .modale.reglages { height: calc(100dvh - var(--sa-haut) - 12px) !important; max-height: none; }
+html.telephone .modale-tete { padding: 16px 12px 6px 20px; }
+html.telephone .modale-tete h2, html.telephone .modale.generique .modale-tete h2 { font-size: 26px; }
+html.telephone .modale-corps, html.telephone .modale.generique .modale-corps { padding-left: 20px; padding-right: 20px; padding-bottom: 20px; -webkit-overflow-scrolling: touch; }
+html.telephone .modale-pied { padding: 14px 20px 16px; }
+html.telephone .modale-actions { gap: 10px; }
+html.telephone .modale-actions .bouton { flex: 1; min-height: 48px; }
+html.telephone .bouton { min-height: 46px; }
+html.telephone .bouton.petit { min-height: 38px; }
+html.telephone .champ { padding: 13px 14px; }
+html.telephone .reglages-menu { padding-top: 14px; }
+html.telephone .reglages-fermer { top: 10px; right: 10px; width: 44px; height: 44px; }
+html.telephone .onglet { min-height: 44px; }
+html.telephone .reglages-contenu { padding: 16px 18px calc(var(--sa-bas) + 24px); -webkit-overflow-scrolling: touch; }
+html.telephone .voile-recherche { place-items: start stretch; padding: calc(var(--sa-haut) + 10px) 10px 0; }
+html.telephone .recherche { width: 100%; max-height: calc(100dvh - var(--sa-haut) - 24px); }
+html.telephone .admin-menu { width: auto; }
+
+/* Cartes qui s'ouvraient près de la souris : feuilles collées en bas */
+html.telephone .carte-membre, html.telephone .carte-profil {
+  left: 8px !important; right: 8px !important; top: auto !important; bottom: calc(var(--sa-bas) + 8px) !important;
+  width: auto !important; max-width: none; max-height: calc(100dvh - var(--sa-haut) - 24px); overflow-y: auto; transform-origin: bottom center;
+}
+html.telephone .popover {
+  position: fixed; left: 8px; right: 8px; top: calc(var(--sa-haut) + 62px); width: auto; z-index: 60;
+  max-height: calc(100dvh - var(--sa-haut) - var(--sa-bas) - 80px); overflow-y: auto;
+}
+html.telephone #liste-membres { max-height: none; }
+html.telephone .popover li.membre { padding: 10px 8px; }
+html.telephone .menu-item { padding: 13px 12px; font-size: 16px; }
+html.telephone .menu-flottant { right: 16px; }
+html.telephone .picker .bouton-rond { width: 44px; height: 44px; }
+
+/* Messages éphémères : au-dessus de la zone d'écriture */
+html.telephone .toasts { bottom: calc(var(--sa-bas) + 84px); max-width: calc(100vw - 24px); }
+html.telephone .toast { text-align: center; }
+html.telephone .maj { top: calc(var(--sa-haut) + 10px); right: 10px; left: 10px; width: auto; }
+html.telephone .appel-entrant { top: calc(var(--sa-haut) + 10px); left: 10px; right: 10px; width: auto; max-width: none; transform: none; }
+
+/* ---------- Écran de connexion ---------- */
+html.telephone .ecran-connexion { overflow-y: auto; padding: var(--sa-haut) var(--sa-droite) var(--sa-bas) var(--sa-gauche); -webkit-overflow-scrolling: touch; }
+html.telephone .carte-connexion { padding-left: 22px; padding-right: 22px; }
+
+/* ---------- Appel ---------- */
+html.telephone .appel-tete { padding-top: calc(var(--sa-haut) + 10px); }
+html.telephone .appel-controles { padding: 12px 16px calc(var(--sa-bas) + 16px); gap: 10px; }
+html.telephone .appel-tete { padding-left: 16px; padding-right: 16px; }
+
+/* Sans souris : rien ne dépend du survol */
+html.tactile .rail-bouton:hover { border-radius: 26px; border-color: var(--bordure-forte); }
+html.tactile .rail-bouton.actif:hover { border-radius: 17px; border-color: var(--texte); }
+@media (prefers-reduced-motion: reduce) { html.telephone .principal { transition: none !important; } }
+
+/* ---------- Paramètres de la communauté : le menu passe en bandeau au-dessus du contenu ---------- */
+html.telephone .modale.generique.large .modale-corps { flex-direction: column; padding: 0; }
+html.telephone .modale.generique.large .modale-tete { position: static; justify-content: flex-end; padding: 6px 8px 0; }
+html.telephone .admin-menu {
+  flex: none; flex-direction: row; align-items: center; gap: 4px; width: auto; max-height: none;
+  padding: 4px 10px 8px; border-right: 0; border-bottom: 1px solid var(--bordure);
+  overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+}
+html.telephone .admin-menu h2, html.telephone .admin-menu .separateur { display: none; }
+html.telephone .admin-menu .onglet { width: auto; flex: none; white-space: nowrap; }
+html.telephone .admin-contenu { flex: 1; min-height: 0; padding: 18px 16px calc(var(--sa-bas) + 24px); -webkit-overflow-scrolling: touch; }
+html.telephone .admin-contenu h3 { font-size: 24px; }
+html.telephone .admin-entete { flex-wrap: wrap; }
+html.telephone .admin-entete .champ { max-width: none; }
+html.telephone .admin-ligne { flex-wrap: wrap; }
+
+/* ---------- Recherche : les filtres tiennent sur la ligne ---------- */
+html.telephone .recherche-filtres { padding: 10px 14px; gap: 8px; }
+html.telephone .filtre { min-height: 40px; border-radius: 20px; }
+html.telephone .filtre .sel-bouton { min-height: 36px; }
+html.telephone .filtre-bouton { padding: 0 14px; }
+html.telephone .recherche-champ { padding-left: 16px; }
+
+/* iPhone : le navigateur intégré ne sait pas partager l'écran (pas de getDisplayMedia) : on ne propose pas le bouton. */
+html.ios #appel-ecran { display: none; }
+html.telephone .appel-grille { grid-template-columns: minmax(0, 1fr); padding: 8px 16px; gap: 10px; }
+html.telephone .appel-grille[data-n="4"], html.telephone .appel-grille[data-n="5"], html.telephone .appel-grille[data-n="6"],
+html.telephone .appel-grille[data-n="7"], html.telephone .appel-grille[data-n="8"], html.telephone .appel-grille[data-n="9"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Tous les boutons ronds : de quoi poser un doigt (44 px, la taille que recommande Apple) */
+html.telephone .bouton-rond { width: 44px; height: 44px; }
+html.telephone .bouton-rond.petit { width: 40px; height: 40px; }
+html.telephone .msg-actions .bouton-rond { width: 40px; height: 40px; }
+html.telephone .picker .bouton-rond { width: 44px; height: 44px; }

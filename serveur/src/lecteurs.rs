@@ -24,11 +24,16 @@ pub fn presence_visible(hub: &Hub, id: &str, statut: &str) -> String {
     }
 }
 
+/// La version d'une image à montrer : 0 si elle a été retirée (le compteur négatif sert à ne jamais réutiliser un numéro).
+pub fn version_visible(v: i64) -> u32 {
+    v.max(0) as u32
+}
+
 pub fn utilisateur_public(c: &Connection, hub: &Hub, id: &str) -> Res<Option<UtilisateurPublic>> {
     let ligne = c
         .query_row(
-            "SELECT id, pseudo, statut, statut_texte, statut_expire, apropos FROM utilisateurs
-             WHERE id = ?1 AND desactive = 0",
+            "SELECT id, pseudo, statut, statut_texte, statut_expire, apropos, avatar_version, banniere_version, couleur, est_bot
+             FROM utilisateurs WHERE id = ?1 AND desactive = 0",
             [id],
             |r| {
                 Ok((
@@ -38,26 +43,50 @@ pub fn utilisateur_public(c: &Connection, hub: &Hub, id: &str) -> Res<Option<Uti
                     r.get::<_, String>(3)?,
                     r.get::<_, Option<i64>>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, i64>(9)?,
                 ))
             },
         )
         .optional()?;
-    Ok(ligne.map(|(id, pseudo, statut, texte, expire, apropos)| {
+    Ok(ligne.map(|(id, pseudo, statut, texte, expire, apropos, avatar, banniere, couleur, bot)| {
         let texte = if expire.is_some_and(|e| e <= maintenant_ms()) { String::new() } else { texte };
         UtilisateurPublic {
-            presence: presence_visible(hub, &id, &statut),
+            // Un bot est toujours « en ligne » tant que son jeton est valable : il n'a pas de présence à cacher.
+            presence: if bot != 0 { "en-ligne".to_string() } else { presence_visible(hub, &id, &statut) },
             id,
             pseudo,
             statut_texte: texte,
             apropos,
+            avatar: version_visible(avatar),
+            banniere: version_visible(banniere),
+            couleur,
+            bot: bot != 0,
         }
     }))
+}
+
+/// Ce que voit quelqu'un qu'on ne connaît pas encore (trouvé par son pseudo exact) : le strict minimum.
+pub fn utilisateur_minimal(u: UtilisateurPublic) -> UtilisateurPublic {
+    UtilisateurPublic {
+        id: u.id,
+        pseudo: u.pseudo,
+        presence: "hors-ligne".into(),
+        statut_texte: String::new(),
+        apropos: String::new(),
+        avatar: 0,
+        banniere: 0,
+        couleur: String::new(),
+        bot: u.bot,
+    }
 }
 
 pub fn moi(c: &Connection, id: &str) -> Res<Moi> {
     c.query_row(
         "SELECT id, pseudo, cree_le, statut, statut_texte, statut_expire, apropos, proprietaire_instance,
-                politique_version, code_secours_hash IS NOT NULL
+                politique_version, code_secours_hash IS NOT NULL, avatar_version, banniere_version, couleur
          FROM utilisateurs WHERE id = ?1",
         [id],
         |r| {
@@ -80,6 +109,9 @@ pub fn moi(c: &Connection, id: &str) -> Res<Moi> {
                 proprietaire_instance: r.get::<_, i64>(7)? != 0,
                 politique_acceptee: r.get::<_, i64>(8)?.max(0) as u32,
                 a_code_secours: r.get::<_, i64>(9)? != 0,
+                avatar: version_visible(r.get::<_, i64>(10)?),
+                banniere: version_visible(r.get::<_, i64>(11)?),
+                couleur: r.get(12)?,
             })
         },
     )
@@ -91,7 +123,8 @@ pub fn moi(c: &Connection, id: &str) -> Res<Moi> {
 
 pub fn communaute(c: &Connection, id: &str, mes_permissions: u64) -> Res<Communaute> {
     c.query_row(
-        "SELECT id, nom, proprietaire_id, cree_le, regles, regles_version FROM communautes WHERE id = ?1",
+        "SELECT id, nom, proprietaire_id, cree_le, regles, regles_version, officielle, description, icone_version, role_arrivee_id
+         FROM communautes WHERE id = ?1",
         [id],
         |r| {
             let version = r.get::<_, i64>(5)?.max(0) as u32;
@@ -105,6 +138,10 @@ pub fn communaute(c: &Connection, id: &str, mes_permissions: u64) -> Res<Communa
                 regles_version: version,
                 // Corrigé juste après par `communaute_pour`, qui connaît la personne.
                 regles_acceptees: version == 0,
+                officielle: r.get::<_, i64>(6)? != 0,
+                description: r.get(7)?,
+                icone: version_visible(r.get::<_, i64>(8)?),
+                role_arrivee_id: r.get(9)?,
             })
         },
     )

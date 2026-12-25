@@ -14,7 +14,7 @@ pub const VERSION_PROTOCOLE: u32 = 1;
 
 /// Numéro de la politique de confidentialité. À augmenter dès que le TEXTE change vraiment :
 /// chaque personne devra alors la relire et l'accepter de nouveau.
-pub const VERSION_POLITIQUE: u32 = 1;
+pub const VERSION_POLITIQUE: u32 = 2;
 
 /// Âge minimum pour créer un compte (âge du consentement numérique en France).
 pub const AGE_MINIMUM: u32 = 15;
@@ -50,6 +50,14 @@ pub mod limites {
     /// Place totale qu'une personne peut occuper avec ses fichiers (octets).
     pub const FICHIERS_QUOTA_OCTETS: u64 = 100 * 1024 * 1024;
     pub const APPAREILS_MAX: usize = 10;
+    /// Images de profil : le client les réduit avant l'envoi, le serveur refuse tout ce qui dépasse.
+    pub const AVATAR_MAX_OCTETS: usize = 1024 * 1024;
+    pub const BANNIERE_MAX_OCTETS: usize = 2 * 1024 * 1024;
+    pub const DESCRIPTION_MAX: usize = 300;
+    pub const BOTS_PAR_COMMUNAUTE: u32 = 20;
+    pub const CONTACTS_MAX: u32 = 500;
+    pub const DEMANDES_ENVOYEES_MAX: u32 = 50;
+    pub const INVITATIONS_DIRECTES_MAX: u32 = 100;
 }
 
 // ───────────────────────────── Permissions ─────────────────────────────
@@ -75,9 +83,15 @@ pub mod perms {
     pub const GERER_COMMUNAUTE: u64 = 1 << 16;
     pub const VOIR_JOURNAL: u64 = 1 << 17;
     pub const ADMINISTRATEUR: u64 = 1 << 18;
+    /// Joindre des images et des fichiers à un message (réglable salon par salon).
+    pub const JOINDRE_FICHIERS: u64 = 1 << 19;
+    /// Changer son propre surnom dans la communauté.
+    pub const CHANGER_SURNOM: u64 = 1 << 20;
+    /// Ajouter, retirer et réinitialiser les bots de la communauté.
+    pub const GERER_BOTS: u64 = 1 << 21;
 
     /// Tous les bits qui existent. Tout autre bit est refusé.
-    pub const TOUTES: u64 = (1 << 19) - 1;
+    pub const TOUTES: u64 = (1 << 22) - 1;
 
     /// Droits des membres ordinaires (le rôle « tout le monde »).
     pub const DEFAUT: u64 = VOIR_SALON
@@ -88,7 +102,9 @@ pub mod perms {
         | PARLER
         | VIDEO
         | PARTAGE_ECRAN
-        | CREER_INVITATION;
+        | CREER_INVITATION
+        | JOINDRE_FICHIERS
+        | CHANGER_SURNOM;
 
     /// Droits qui ne s'appliquent qu'à un salon (les seuls qu'un salon peut changer).
     pub const DE_SALON: u64 = VOIR_SALON
@@ -100,7 +116,8 @@ pub mod perms {
         | PARLER
         | VIDEO
         | PARTAGE_ECRAN
-        | COUPER_AUTRES;
+        | COUPER_AUTRES
+        | JOINDRE_FICHIERS;
 }
 
 // ───────────────────────────── Erreurs ─────────────────────────────
@@ -162,6 +179,18 @@ pub struct UtilisateurPublic {
     pub presence: String,
     pub statut_texte: String,
     pub apropos: String,
+    /// Version de la photo de profil (0 = aucune) : sert à savoir quand la télécharger de nouveau.
+    #[serde(default)]
+    pub avatar: u32,
+    /// Version de la bannière (0 = aucune).
+    #[serde(default)]
+    pub banniere: u32,
+    /// Couleur du profil (`#rrggbb`), affichée derrière la bannière.
+    #[serde(default)]
+    pub couleur: String,
+    /// `true` pour un bot (un compte automatique, pas une personne).
+    #[serde(default)]
+    pub bot: bool,
 }
 
 /// Ton propre compte.
@@ -179,6 +208,12 @@ pub struct Moi {
     pub politique_acceptee: u32,
     /// `true` si un code de secours existe (le code lui-même n'est jamais renvoyé).
     pub a_code_secours: bool,
+    #[serde(default)]
+    pub avatar: u32,
+    #[serde(default)]
+    pub banniere: u32,
+    #[serde(default)]
+    pub couleur: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -313,6 +348,9 @@ pub struct ModifierProfil {
     pub statut_expire: Option<i64>,
     #[serde(default)]
     pub apropos: Option<String>,
+    /// Couleur du profil (`#rrggbb`) ; chaîne vide = aucune.
+    #[serde(default)]
+    pub couleur: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -329,6 +367,97 @@ pub struct CodeInvitation {
     pub code: String,
     pub expire_le: Option<i64>,
     pub utilisations_max: Option<u32>,
+}
+
+// ───────────────────────────── Contacts, invitations à une personne, bots ─────────────────────────────
+
+/// Où en est la relation avec quelqu'un.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Relation {
+    /// Toi-même.
+    Moi,
+    /// Vous êtes contacts : vous pouvez vous écrire et vous appeler.
+    Contact,
+    /// Vous partagez une communauté (pas encore contacts).
+    Communaute,
+    /// Tu lui as envoyé une demande.
+    DemandeEnvoyee,
+    /// Il ou elle t'a envoyé une demande.
+    DemandeRecue,
+    /// Trouvé par son pseudo exact, sans lien pour l'instant.
+    Inconnu,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Personne {
+    pub utilisateur: UtilisateurPublic,
+    pub relation: Relation,
+}
+
+/// Tes contacts et les demandes en attente.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Contacts {
+    pub contacts: Vec<UtilisateurPublic>,
+    pub recues: Vec<UtilisateurPublic>,
+    pub envoyees: Vec<UtilisateurPublic>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct InviterPersonne {
+    pub utilisateur_id: Id,
+}
+
+/// Une invitation envoyée à toi, en attente de ta réponse.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct InvitationRecue {
+    pub id: Id,
+    pub communaute_id: Id,
+    pub communaute_nom: String,
+    pub communaute_description: String,
+    pub icone: u32,
+    pub nb_membres: u32,
+    pub de: Option<UtilisateurPublic>,
+    pub cree_le: i64,
+}
+
+/// Une invitation envoyée à quelqu'un, vue par les gestionnaires.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct InvitationEnvoyee {
+    pub id: Id,
+    pub a: UtilisateurPublic,
+    pub de_id: Option<Id>,
+    pub cree_le: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Bot {
+    pub utilisateur: UtilisateurPublic,
+    pub description: String,
+    pub cree_par: Option<Id>,
+    pub cree_le: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerBot {
+    pub nom: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// Réponse à la création (ou à la réinitialisation) d'un bot : le jeton n'est montré qu'UNE fois.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BotAvecJeton {
+    pub bot: Bot,
+    pub jeton: String,
+}
+
+/// Réponse à l'envoi d'une image de profil, de bannière ou d'icône.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VersionImage {
+    pub version: u32,
 }
 
 // ───────────────────────────── Communautés ─────────────────────────────
@@ -349,6 +478,17 @@ pub struct Communaute {
     /// `true` si tu as accepté la version actuelle des règles (ou s'il n'y en a pas).
     #[serde(default)]
     pub regles_acceptees: bool,
+    /// `true` pour la communauté officielle du serveur (tout le monde y est accueilli).
+    #[serde(default)]
+    pub officielle: bool,
+    #[serde(default)]
+    pub description: String,
+    /// Version de l'icône (0 = aucune).
+    #[serde(default)]
+    pub icone: u32,
+    /// Rôle donné automatiquement à chaque nouvelle personne.
+    #[serde(default)]
+    pub role_arrivee_id: Option<Id>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,6 +572,11 @@ pub struct ModifierCommunaute {
     /// Chaîne vide = supprimer les règles. Toute modification oblige chacun à les accepter de nouveau.
     #[serde(default)]
     pub regles: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Identifiant d'un rôle à donner à chaque nouvelle personne ; chaîne vide = aucun.
+    #[serde(default)]
+    pub role_arrivee: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -855,6 +1000,12 @@ pub enum Evenement {
     MpNouveau { id: Id, de_utilisateur: Id },
     /// Il y a des signalements à regarder dans cette communauté (envoyé à ceux qui peuvent les traiter).
     SignalementsMaj { communaute_id: Id, ouverts: u32 },
+    /// Le profil de quelqu'un a changé (photo, bannière, couleur, à propos) : à mettre à jour partout où il apparaît.
+    ProfilMaj(UtilisateurPublic),
+    /// Tes contacts ou tes demandes ont changé : recharge la liste.
+    ContactsMaj,
+    /// Tu as reçu (ou on a retiré) une invitation à une communauté : recharge la liste.
+    InvitationsMaj,
     /// Une commande reçue par WebSocket a échoué (salon vocal plein, droit manquant…).
     Erreur { commande: String, code: String, message: String },
     /// Le serveur ferme la connexion (session révoquée, trop lent…).

@@ -1,10 +1,16 @@
 // Chef d'orchestre : démarrage, écrans, rideau avec le logo, réglages, connexion et déconnexion.
 
-import { $, el, attendre, duree, animationsReduites, injecterLogos, toast } from "./outils.js";
+import { $, el, attendre, duree, animationsReduites, injecterLogos, toast, formats } from "./outils.js";
 import { injecterIcones } from "./icones.js";
 import { dansTauri } from "./stockage.js";
-import { THEMES, appliquerTheme, changerTheme, construireThemes } from "./themes.js";
+import { THEMES, appliquerTheme, appliquerAccent, changerTheme, construireThemes } from "./themes.js";
+import { initSelecteurs } from "./selecteur.js";
+import { initImages } from "./images.js";
+import { initPersonnes } from "./personnes.js";
+import { verifierBienvenue } from "./bienvenue.js";
 import { initMiseAJour, versionApp, disponibleDansCetteAppli } from "./miseajour.js";
+import { estMac, estTactile } from "./plateforme.js";
+import * as Tel from "./telephone.js";
 import * as D from "./donnees.js";
 import * as A from "./actions.js";
 import { cmd, phrase, reseauDisponible } from "./reseau.js";
@@ -104,7 +110,17 @@ function montrerConnexion(message = "") {
   montrerEcranConnexion({ message, serveur: prefs.serveur, pseudo: prefs.pseudo });
 }
 
+/** La taille du texte des messages (réglage de l'apparence). */
+export function appliquerTailleMessages(px) {
+  racine.style.setProperty("--taille-messages", `${px}px`);
+}
+
 async function montrerChat(r) {
+  // Sur téléphone, on arrive sur la liste (pas directement dans un salon).
+  return Tel.enRestantSurLaListe(() => ouvrirChat(r)).finally(() => Tel.reinitialiser());
+}
+
+async function ouvrirChat(r) {
   await A.ouvrirSession(r);
   prefs.serveur = r.adresse;
   prefs.pseudo = r.moi.pseudo;
@@ -124,7 +140,8 @@ async function montrerChat(r) {
   afficherMembres();
   animerEntree($("#ecran-chat"));
   chargerConversations().catch(() => {});
-  setTimeout(() => $("#texte-message").focus(), 500);
+  if (!estTactile()) setTimeout(() => $("#texte-message").focus(), 500); // sur écran tactile, le clavier ne doit pas s'ouvrir tout seul
+  verifierBienvenue().catch(() => {});
   // Politique modifiée depuis ta dernière visite ? Elle doit être relue et acceptée (sans bloquer l'affichage).
   verifierPolitique({ deconnecter }).catch(() => {});
 }
@@ -146,6 +163,7 @@ async function deconnecter({ message = "" } = {}) {
     await cmd("deconnecter").catch(() => {}); // même si le serveur ne répond pas, on oublie la session ici
     await passer(async () => {
       D.reinitialiser();
+      Tel.reinitialiser();
       montrerConnexion(message);
     });
   } finally {
@@ -212,7 +230,7 @@ function brancherEvenements() {
   const apresDepart = () => {
     if (etat.vue !== "communaute" || etat.commId) return;
     const suivante = etat.communautes[0];
-    if (suivante) A.essayer(() => A.choisirCommunaute(suivante.id));
+    if (suivante) A.essayer(() => Tel.enRestantSurLaListe(() => A.choisirCommunaute(suivante.id)));
     else { afficherSalons(false); afficherMessages("salon"); }
   };
   D.abonner("exclu", (c, raison) => {
@@ -238,7 +256,7 @@ async function reprendreSession() {
 }
 
 async function demarrer() {
-  if (/Mac/i.test(navigator.userAgent)) racine.classList.add("mac"); // barre de titre transparente
+  if (estMac) racine.classList.add("mac"); // barre de titre transparente (pas sur iPhone)
 
   injecterIcones();
   injecterLogos();
@@ -248,6 +266,11 @@ async function demarrer() {
   appliquerAnimations(prefs.animations);
   appliquerCompact(prefs.compact);
   appliquerTheme(prefs.theme);
+  appliquerAccent(prefs.accent);
+  appliquerTailleMessages(prefs.tailleMessages);
+  formats.heure12 = prefs.heure12;
+  initSelecteurs();
+  initImages();
 
   construireThemes($("#themes"), "carte", (id, bouton) => choisirTheme(id, bouton));
   construireThemes($("#themes-rapides"), "point", (id, bouton) => choisirTheme(id, bouton));
@@ -262,17 +285,19 @@ async function demarrer() {
   initRecherche();
   initProfil();
   initRail();
+  Tel.initTelephone();
   initSalons();
   initAdmin();
   initMembres();
   initMp();
+  initPersonnes();
   initAppel();
   initConnexion({
     quandConnecte: (r) => passer(() => montrerChat(r)),
     dernierServeur: prefs.serveur,
     dernierPseudo: prefs.pseudo,
   });
-  initParametres({ appliquerAnimations, appliquerCompact, deconnecter, ouvrirProfil });
+  initParametres({ appliquerAnimations, appliquerCompact, appliquerTailleMessages, deconnecter, ouvrirProfil });
   initMiseAJour(() => prefs.majDemarrage);
   if (reseauDisponible) await A.brancherFlux(); // écoute les événements du serveur avant toute connexion
 

@@ -272,6 +272,45 @@ pub fn partagent_communaute(c: &Connection, a: &str, b: &str) -> Res<bool> {
     )? != 0)
 }
 
+/// Partagent-ils une communauté qui n'est PAS la communauté officielle ? (Être tous dans la communauté
+/// officielle ne suffit pas pour s'écrire : sinon n'importe qui pourrait écrire à n'importe qui.)
+pub fn partagent_communaute_privee(c: &Connection, a: &str, b: &str) -> Res<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM membres x
+                        JOIN membres y ON x.communaute_id = y.communaute_id
+                        JOIN communautes co ON co.id = x.communaute_id
+                        WHERE x.utilisateur_id = ?1 AND y.utilisateur_id = ?2 AND co.officielle = 0)",
+        [a, b],
+        |r| r.get::<_, i64>(0),
+    )? != 0)
+}
+
+/// Sont-ils contacts (demande acceptée) ?
+pub fn sont_contacts(c: &Connection, a: &str, b: &str) -> Res<bool> {
+    let (x, y) = if a < b { (a, b) } else { (b, a) };
+    Ok(c.query_row("SELECT EXISTS (SELECT 1 FROM contacts WHERE a_id = ?1 AND b_id = ?2)", [x, y], |r| r.get::<_, i64>(0))? != 0)
+}
+
+/// Se « connaissent » : contacts, ou une communauté non officielle en commun. C'est la condition pour
+/// s'écrire en privé et s'appeler.
+pub fn se_connaissent(c: &Connection, a: &str, b: &str) -> Res<bool> {
+    Ok(sont_contacts(c, a, b)? || partagent_communaute_privee(c, a, b)?)
+}
+
+/// Peut-on voir le profil de `lui` ? Soi-même, une personne qu'on connaît, ou quelqu'un avec qui une
+/// demande de contact ou une invitation est en cours (il faut bien voir qui nous écrit).
+pub fn peut_voir_profil(c: &Connection, moi: &str, lui: &str) -> Res<bool> {
+    if moi == lui || sont_contacts(c, moi, lui)? || partagent_communaute(c, moi, lui)? {
+        return Ok(true);
+    }
+    Ok(c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM demandes_contact WHERE (de_id = ?1 AND a_id = ?2) OR (de_id = ?2 AND a_id = ?1))
+             OR EXISTS (SELECT 1 FROM invitations_directes WHERE de_id = ?2 AND a_id = ?1)",
+        [moi, lui],
+        |r| r.get::<_, i64>(0),
+    )? != 0)
+}
+
 /// L'un des deux a-t-il bloqué l'autre ?
 pub fn bloque_entre(c: &Connection, a: &str, b: &str) -> Res<bool> {
     Ok(c.query_row(

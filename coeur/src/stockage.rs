@@ -113,20 +113,20 @@ fn ecrire_prive(chemin: &Path, octets: &[u8]) -> Res<()> {
     std::fs::write(chemin, octets).map_err(|e| Erreur::Stockage(e.to_string()))
 }
 
-/// Trousseau du système (Keychain sur Mac, Gestionnaire d'identifiants sur Windows).
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// Trousseau du système (Keychain sur Mac et iPhone, Gestionnaire d'identifiants sur Windows).
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 pub struct CoffreTrousseau {
     service: String,
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 impl CoffreTrousseau {
     pub fn nouveau(service: &str) -> Self {
         CoffreTrousseau { service: service.to_string() }
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 impl Coffre for CoffreTrousseau {
     fn oublier(&self, etiquette: &str) -> Res<()> {
         let entree = keyring::Entry::new(&self.service, etiquette).map_err(|e| Erreur::Stockage(format!("trousseau : {e}")))?;

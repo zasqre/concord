@@ -210,6 +210,8 @@ pub async fn inscription(
             Err(err) if est_doublon(&err) => return Err(Erreur::conflit("Ce pseudo est déjà pris.")),
             Err(err) => return Err(err.into()),
         }
+        // Communauté officielle : le premier compte la crée, les suivants y sont accueillis.
+        crate::officielle::accueillir_nouveau(tx, &e.cfg, &id, nb == 0)?;
         reponse_auth(tx, &id, &appareil, &e.cfg, Some(code_secours))
     })?;
     // Pas de pseudo dans les journaux du serveur : ils sont gardés longtemps et n'ont pas à contenir de données personnelles.
@@ -239,7 +241,7 @@ pub async fn connexion(
     let ligne = if pseudo_min.len() <= 64 {
         e.db.avec(|c| {
             Ok(c.query_row(
-                "SELECT id, mdp_hash, desactive FROM utilisateurs WHERE pseudo_min = ?1",
+                "SELECT id, mdp_hash, (desactive OR est_bot) FROM utilisateurs WHERE pseudo_min = ?1",
                 [&pseudo_min],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
             )
@@ -341,8 +343,10 @@ pub async fn modifier_profil(
     auth: Auth,
     Corps(req): Corps<ModifierProfil>,
 ) -> Res<Json<Moi>> {
+    auth.humain()?;
     let texte = req.statut_texte.as_deref().map(|t| valid::texte_court(t, STATUT_TEXTE_MAX, "Statut")).transpose()?;
     let apropos = req.apropos.as_deref().map(|t| valid::texte_court(t, APROPOS_MAX, "À propos")).transpose()?;
+    let couleur = req.couleur.as_deref().map(valid::couleur).transpose()?;
     let maintenant = maintenant_ms();
     if let Some(exp) = req.statut_expire {
         if exp != 0 && (exp <= maintenant || exp > maintenant + 30 * JOUR_MS) {
@@ -363,9 +367,13 @@ pub async fn modifier_profil(
         if let Some(a) = &apropos {
             tx.execute("UPDATE utilisateurs SET apropos = ?1 WHERE id = ?2", params![a, auth.id])?;
         }
+        if let Some(c) = &couleur {
+            tx.execute("UPDATE utilisateurs SET couleur = ?1 WHERE id = ?2", params![c, auth.id])?;
+        }
         lecteurs::moi(tx, &auth.id)
     })?;
     e.annoncer_presence(&auth.id);
+    e.annoncer_profil(&auth.id);
     Ok(Json(moi))
 }
 
@@ -373,7 +381,7 @@ pub async fn utilisateur(State(e): State<E>, auth: Auth, Path(id): Path<String>)
     let id = valid::id(&id)?.to_string();
     let u = e.db.avec(|c| {
         // Un profil n'est visible que pour soi-même ou pour quelqu'un qui partage une communauté.
-        if id != auth.id && !permissions::partagent_communaute(c, &auth.id, &id)? {
+        if !permissions::peut_voir_profil(c, &auth.id, &id)? {
             return Err(Erreur::introuvable());
         }
         lecteurs::utilisateur_public(c, &e.hub, &id)?.ok_or_else(Erreur::introuvable)

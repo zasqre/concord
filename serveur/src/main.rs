@@ -130,6 +130,9 @@ async fn demarrer(cfg: Config) -> Result<(), String> {
         println!("────────────────────────────────────────────────────────────");
     }
     let e = Etat::nouveau(db, cfg, cle)?;
+    if let Some(_id) = concord_serveur::officielle::assurer(&e).map_err(|x| x.message)? {
+        tracing::info!("communauté officielle prête");
+    }
 
     if let Some(code) = auth::code_de_demarrage(&e).map_err(|x| x.message)? {
         println!("────────────────────────────────────────────────────────────");

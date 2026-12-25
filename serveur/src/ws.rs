@@ -230,6 +230,20 @@ fn erreur_evt(commande: &str, err: &Erreur) -> String {
 
 /// Exécute une commande. Renvoie éventuellement une réponse à envoyer à CETTE connexion seulement.
 fn traiter(e: &E, uid: &str, pseudo: &str, conn: u64, cmd: CommandeWs) -> Res<Option<String>> {
+    // Les bots écoutent et écrivent, mais ne parlent pas en vocal et n'appellent personne.
+    if matches!(
+        cmd,
+        CommandeWs::VoixRejoindre { .. }
+            | CommandeWs::VoixEtat { .. }
+            | CommandeWs::Signal { .. }
+            | CommandeWs::AppelInviter { .. }
+            | CommandeWs::AppelRepondre { .. }
+    ) {
+        let bot: bool = e.db.avec(|c| Ok(c.query_row("SELECT est_bot FROM utilisateurs WHERE id = ?1", [uid], |r| r.get::<_, i64>(0))? != 0))?;
+        if bot {
+            return Err(Erreur::interdit("Un bot ne peut pas faire ça."));
+        }
+    }
     match cmd {
         CommandeWs::Auth { .. } => Ok(None),
         CommandeWs::Ping => Ok(Some(serde_json::to_string(&Evenement::Pong).unwrap_or_default())),

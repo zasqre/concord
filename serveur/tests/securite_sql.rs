@@ -18,6 +18,7 @@ const PERMIS: &[(&str, &str)] = &[
     // Le schéma est une constante écrite dans le code (aucune donnée extérieure).
     ("db.rs", "BEGIN; {SCHEMA_V1} PRAGMA user_version = 1; COMMIT;"),
     ("db.rs", "BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"),
+    ("db.rs", "BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"),
     // Même principe : une liste de `?,?,?` fabriquée à partir d'un nombre.
     ("lecteurs.rs", "FROM fichiers WHERE message_id IN ({})"),
 ];
@@ -88,6 +89,7 @@ fn les_requetes_sont_des_textes_fixes() {
         ("lecteurs.rs", "c.prepare(&format!("),             // idem : `marques(n)` fabrique des « ?,?,? »
         ("db.rs", "c.execute_batch(&format!(\"BEGIN; {SCHEMA_V1}"), // schéma fixe, écrit dans le code
         ("db.rs", "c.execute_batch(&format!(\"BEGIN; {SCHEMA_V2}"), // idem, version 2
+        ("db.rs", "c.execute_batch(&format!(\"BEGIN; {SCHEMA_V3}"), // idem, version 3
     ];
     let mut fichiers = vec![];
     fichiers_rust(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").as_path(), &mut fichiers);

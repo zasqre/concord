@@ -74,6 +74,9 @@ Ce serveur est géré par {responsable}, joignable via {contact}. C'est cette pe
 | Ton pseudo et la date de création du compte | Te reconnaître | Jusqu'à la suppression de ton compte |
 | Ton mot de passe, **jamais en clair** : seulement une empreinte Argon2id | Te connecter | Jusqu'à la suppression de ton compte |
 | Ton statut, ton texte de statut, ton « à propos » (facultatifs) | Que les autres te reconnaissent | Jusqu'à ce que tu les effaces |
+| Ta photo de profil, ta bannière et ta couleur de profil (facultatives). Les images sont nettoyées de leurs métadonnées (position GPS, appareil…) dans l'application avant l'envoi, puis chiffrées sur le disque du serveur | Que les autres te reconnaissent | Jusqu'à ce que tu les retires ou que tu supprimes ton compte |
+| Tes contacts, tes demandes de contact et les invitations à une communauté qu'on t'adresse | Te permettre d'écrire à des personnes et de rejoindre des communautés | Contacts : jusqu'à ce que l'un de vous les retire. Demandes et invitations non traitées : {jours_attente} jours |
+| Les bots que tu crées dans une communauté (nom, description, date) | Faire fonctionner ces comptes automatiques | Jusqu'à ce que tu ou un administrateur les supprimiez |
 | Tes messages dans les salons, tes réactions, tes fichiers | Faire fonctionner les discussions | Jusqu'à ce que toi ou un modérateur les supprimiez, ou que la communauté soit supprimée |
 | Tes messages privés, chiffrés de bout en bout : le serveur ne garde que des données illisibles | Les livrer à ton correspondant | Effacés du serveur dès que l'appareil destinataire les a reçus, et au plus tard après {jours_mp} jours |
 | Les clés **publiques** de tes appareils | Permettre le chiffrement des messages privés | Tant que l'appareil est enregistré |
@@ -96,7 +99,10 @@ Il n'y a **aucune publicité**, aucun pisteur, aucun cookie, aucune analyse de t
 
 ## 4. Qui voit quoi
 
-- Les membres d'une communauté voient ton pseudo, ton statut, ton surnom et tes messages dans cette communauté.
+- Les membres d'une communauté voient ton pseudo, ton statut, ton surnom, ta photo de profil, ta bannière, ta couleur et tes messages dans cette communauté. Tes contacts voient ton profil même sans communauté en commun.
+- **La communauté officielle** (si le responsable en a activé une) accueille automatiquement chaque nouveau compte : ses membres voient donc ton profil, mais **cela ne leur donne pas le droit de t'écrire en privé ni de t'appeler** : il faut pour cela être contacts, ou partager une autre communauté. Tu peux la quitter quand tu veux.
+- N'importe qui connaissant ton pseudo **exact** (3 lettres au moins) peut te retrouver et t'envoyer une demande de contact ; il ne voit alors que ton pseudo, ni ta photo ni ton « à propos ». Tu peux refuser la demande ou bloquer la personne.
+- Les **bots** d'une communauté sont des comptes automatiques créés par ses administrateurs : ils lisent et écrivent comme un membre, selon les droits qu'on leur donne, mais ne peuvent ni t'écrire en privé ni t'appeler.
 - Les messages des salons sont chiffrés sur le disque du serveur, mais le serveur doit pouvoir les lire pour fonctionner (historique, recherche, modération) : **le responsable du serveur peut donc techniquement les lire**. Seuls les messages privés sont chiffrés de bout en bout : personne d'autre que toi et ton correspondant ne peut les lire, pas même le responsable.
 - Les fichiers envoyés dans un salon sont soumis à la même règle que les messages du salon.
 - Personne d'autre n'a accès à tes données. Elles ne sont ni vendues ni transmises.
@@ -131,6 +137,7 @@ Il faut avoir au moins **{age} ans** pour créer un compte, âge de consentement
 Quand cette politique change de façon importante, son numéro de version augmente et l'application te la montre de nouveau pour que tu l'acceptes avant de continuer.
 "#,
         version = VERSION_POLITIQUE,
+        jours_attente = crate::social::ATTENTE_MAX_JOURS,
         responsable = responsable,
         contact = contact,
         jours_mp = cfg.conservation_mp_jours,
@@ -185,7 +192,7 @@ pub fn donnees_de(e: &E, uid: &str) -> Res<Value> {
     e.db.avec(|c| {
         let profil = c.query_row(
             "SELECT id, pseudo, cree_le, statut, statut_texte, statut_expire, apropos, proprietaire_instance,
-                    politique_version, politique_acceptee_le, age_confirme_le, code_secours_le
+                    politique_version, politique_acceptee_le, age_confirme_le, code_secours_le, couleur
              FROM utilisateurs WHERE id = ?1",
             [uid],
             |r| {
@@ -202,6 +209,7 @@ pub fn donnees_de(e: &E, uid: &str) -> Res<Value> {
                     "politique_acceptee_le": r.get::<_, Option<i64>>(9)?,
                     "age_confirme_le": r.get::<_, Option<i64>>(10)?,
                     "code_secours_cree_le": r.get::<_, Option<i64>>(11)?,
+                    "couleur_de_profil": r.get::<_, String>(12)?,
                 }))
             },
         )?;
@@ -351,6 +359,65 @@ pub fn donnees_de(e: &E, uid: &str) -> Res<Value> {
                 }))
             },
         )?;
+        // Photo de profil, bannière : on liste ce qui est gardé (le fichier lui-même se télécharge depuis ton profil).
+        let images = lignes(
+            c,
+            "SELECT genre, mime, taille, cree_le FROM images WHERE utilisateur_id = ?1 ORDER BY genre",
+            [uid],
+            |r| {
+                Ok(json!({
+                    "genre": r.get::<_, String>(0)?, "type": r.get::<_, String>(1)?,
+                    "taille_octets": r.get::<_, i64>(2)?, "envoyee_le": r.get::<_, i64>(3)?,
+                }))
+            },
+        )?;
+        let contacts = lignes(
+            c,
+            "SELECT u.id, u.pseudo, ct.cree_le FROM contacts ct
+             JOIN utilisateurs u ON u.id = CASE WHEN ct.a_id = ?1 THEN ct.b_id ELSE ct.a_id END
+             WHERE ct.a_id = ?1 OR ct.b_id = ?1 ORDER BY u.pseudo_min",
+            [uid],
+            |r| Ok(json!({"id": r.get::<_, String>(0)?, "pseudo": r.get::<_, String>(1)?, "depuis": r.get::<_, i64>(2)?})),
+        )?;
+        let demandes_de_contact = lignes(
+            c,
+            "SELECT CASE WHEN d.de_id = ?1 THEN 'envoyee' ELSE 'recue' END, u.id, u.pseudo, d.cree_le
+             FROM demandes_contact d
+             JOIN utilisateurs u ON u.id = CASE WHEN d.de_id = ?1 THEN d.a_id ELSE d.de_id END
+             WHERE d.de_id = ?1 OR d.a_id = ?1 ORDER BY d.cree_le",
+            [uid],
+            |r| {
+                Ok(json!({
+                    "sens": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?,
+                    "pseudo": r.get::<_, String>(2)?, "date": r.get::<_, i64>(3)?,
+                }))
+            },
+        )?;
+        let invitations_directes = lignes(
+            c,
+            "SELECT CASE WHEN i.a_id = ?1 THEN 'recue' ELSE 'envoyee' END, i.communaute_id, cm.nom, i.cree_le
+             FROM invitations_directes i JOIN communautes cm ON cm.id = i.communaute_id
+             WHERE i.a_id = ?1 OR i.de_id = ?1 ORDER BY i.cree_le",
+            [uid],
+            |r| {
+                Ok(json!({
+                    "sens": r.get::<_, String>(0)?, "communaute_id": r.get::<_, String>(1)?,
+                    "communaute": r.get::<_, String>(2)?, "date": r.get::<_, i64>(3)?,
+                }))
+            },
+        )?;
+        let bots_crees = lignes(
+            c,
+            "SELECT b.utilisateur_id, u.pseudo, b.communaute_id, b.cree_le FROM bots b
+             JOIN utilisateurs u ON u.id = b.utilisateur_id WHERE b.cree_par = ?1 ORDER BY b.cree_le",
+            [uid],
+            |r| {
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?, "nom": r.get::<_, String>(1)?,
+                    "communaute_id": r.get::<_, String>(2)?, "cree_le": r.get::<_, i64>(3)?,
+                }))
+            },
+        )?;
         let signalements_contre_moi = compter(
             c,
             "SELECT COUNT(*) FROM signalements s JOIN messages m ON m.id = s.message_id WHERE m.auteur_id = ?1",
@@ -377,6 +444,11 @@ pub fn donnees_de(e: &E, uid: &str) -> Res<Value> {
             "sessions": sessions,
             "appareils_messagerie_privee": appareils,
             "personnes_bloquees": bloques,
+            "images_de_profil": images,
+            "contacts": contacts,
+            "demandes_de_contact": demandes_de_contact,
+            "invitations_a_des_communautes": invitations_directes,
+            "bots_crees": bots_crees,
             "bannissements": bannissements,
             "journal_de_moderation": journal,
             "messages_prives_en_attente_chez_le_serveur": {
@@ -407,6 +479,8 @@ pub fn effacer_traces(tx: &Connection, uid: &str) -> Res<()> {
     tx.execute("UPDATE bannis SET par = NULL WHERE par = ?1", [uid])?;
     tx.execute("UPDATE invitations_instance SET cree_par = NULL WHERE cree_par = ?1", [uid])?;
     tx.execute("DELETE FROM salon_droits WHERE cible_type = 'membre' AND cible_id = ?1", [uid])?;
+    // Les invitations qu'elle a envoyées n'ont plus d'expéditeur : on les retire plutôt que de les laisser sans nom.
+    tx.execute("DELETE FROM invitations_directes WHERE de_id = ?1", [uid])?;
     // Les fichiers envoyés mais pas encore attachés à un message n'ont plus de raison d'exister.
     tx.execute("DELETE FROM fichiers WHERE auteur_id = ?1 AND message_id IS NULL", [uid])?;
     Ok(())
@@ -544,6 +618,7 @@ pub struct Purge {
     pub signalements: usize,
     pub fichiers_orphelins: usize,
     pub messages_prives: usize,
+    pub demandes_et_invitations: usize,
 }
 
 /// Efface ce qui a dépassé sa durée de conservation. Appelé régulièrement par le serveur.
@@ -571,6 +646,14 @@ pub fn purger(e: &E) -> Res<Purge> {
             messages_prives: c.execute(
                 "DELETE FROM mp_boite WHERE cree_le <= ?1",
                 [maintenant - e.cfg.conservation_mp_jours * JOUR_MS],
+            )?,
+            // Une demande de contact ou une invitation sans réponse ne reste pas éternellement dans la base.
+            demandes_et_invitations: c.execute(
+                "DELETE FROM demandes_contact WHERE cree_le <= ?1",
+                [maintenant - crate::social::ATTENTE_MAX_JOURS * JOUR_MS],
+            )? + c.execute(
+                "DELETE FROM invitations_directes WHERE cree_le <= ?1",
+                [maintenant - crate::social::ATTENTE_MAX_JOURS * JOUR_MS],
             )?,
         })
     })?;

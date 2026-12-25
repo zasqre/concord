@@ -59,13 +59,13 @@ fn appareil_depuis_ligne(r: &rusqlite::Row<'_>) -> rusqlite::Result<AppareilPubl
     Ok(AppareilPublic { appareil_id: r.get(0)?, cle_identite: r.get(1)?, cle_signature: r.get(2)?, signature: r.get(3)? })
 }
 
-/// On ne peut écrire en privé qu'à quelqu'un qu'on « connaît » (même communauté),
+/// On ne peut écrire en privé qu'à quelqu'un qu'on « connaît » (même communauté, ou contact),
 /// qui ne nous a pas bloqué (et qu'on n'a pas bloqué). Sinon : introuvable.
 fn peut_ecrire(c: &Connection, moi: &str, lui: &str) -> Res<()> {
     if moi == lui {
         return Ok(());
     }
-    if permissions::partagent_communaute(c, moi, lui)? && !permissions::bloque_entre(c, moi, lui)? {
+    if permissions::se_connaissent(c, moi, lui)? && !permissions::bloque_entre(c, moi, lui)? {
         Ok(())
     } else {
         Err(Erreur::introuvable())
@@ -79,6 +79,7 @@ pub async fn enregistrer_appareil(
     auth: Auth,
     Corps(req): Corps<EnregistrerAppareil>,
 ) -> Res<Json<ReponseCles>> {
+    auth.humain()?;
     limite(&e, &format!("cles-up:{}", auth.id), (60, 3600))?;
     verifier_appareil_public(&req.appareil)?;
     if req.cles_uniques.len() > CLES_UNIQUES_MAX {
@@ -183,6 +184,7 @@ pub async fn appareils_de(State(e): State<E>, auth: Auth, Path(uid): Path<String
 }
 
 pub async fn reclamer_cle(State(e): State<E>, auth: Auth, Corps(req): Corps<ReclamerCle>) -> Res<Json<CleReclamee>> {
+    auth.humain()?;
     let cible = valid::id(&req.utilisateur_id)?.to_string();
     valid::id_appareil(&req.appareil_id)?;
     // Frein contre l'épuisement des clés d'un appareil par un malveillant.
@@ -231,6 +233,7 @@ pub async fn envoyer(
     auth: Auth,
     Corps(req): Corps<EnvoyerMp>,
 ) -> Res<(StatusCode, Json<Vec<String>>)> {
+    auth.humain()?;
     limite(&e, &format!("mp:{}", auth.id), e.cfg.limites.mp)?;
     let dest = valid::id(&req.a_utilisateur)?.to_string();
     valid::id_appareil(&req.de_appareil)?;
@@ -298,6 +301,7 @@ pub struct ParamsBoite {
 }
 
 pub async fn boite(State(e): State<E>, auth: Auth, Query(p): Query<ParamsBoite>) -> Res<Json<Vec<MpRecu>>> {
+    auth.humain()?;
     valid::id_appareil(&p.appareil)?;
     let n = valid::page(p.limite) as i64;
     Ok(Json(e.db.avec(|c| {
@@ -353,6 +357,8 @@ pub async fn bloquer(State(e): State<E>, auth: Auth, Path(uid): Path<String>) ->
             return Err(Erreur::conflit("Liste de blocage pleine."));
         }
         tx.execute("INSERT OR IGNORE INTO bloques (utilisateur_id, bloque_id) VALUES (?1, ?2)", params![auth.id, uid])?;
+        // Bloquer coupe aussi les contacts, les demandes et les invitations en cours entre vous deux.
+        crate::social::couper_liens(tx, &auth.id, &uid)?;
         Ok(())
     })?;
     crate::voix::terminer_appels_entre(&e, &auth.id, &uid);

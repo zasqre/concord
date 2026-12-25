@@ -6,10 +6,11 @@ d'abord sur ton Mac, puis sur un Raspberry Pi quand tu veux qu'il reste allumé 
 ## 1. Sur ton Mac (pour tester)
 
 ```bash
-cd ~/RustroverProjects/Concord-tauri/serveur
-cargo build --release            # première fois : quelques minutes
-./target/release/concord-serveur # démarre le serveur
+cd ~/RustroverProjects/Concord-tauri
+./serveur.sh                     # compile le serveur si besoin (quelques minutes la première fois), puis le démarre
 ```
+
+(Toutes les commandes se tapent depuis ce dossier : il n'y a rien à faire dans `serveur/`, `coeur/` ou `protocole/`.)
 
 Au tout premier démarrage, la console affiche un **code** (« Code à saisir à l'inscription »).
 Garde cette fenêtre ouverte. Puis, dans un autre terminal :
@@ -53,7 +54,9 @@ Le serveur crée ses fichiers dans `serveur/donnees/` (base `concord.db` + clé 
 | `CONCORD_CONTACT` | **l'adresse e‑mail** où écrire pour exercer ses droits | vide (⚠ idem) |
 | `CONCORD_CONSERVATION_MP_JOURS` | durée maximale de garde des messages privés non récupérés (7 à 365) | `90` |
 | `CONCORD_CONSERVATION_JOURNAL_JOURS` | durée de garde du journal de modération (30 à 1095) | `365` |
-| `CONCORD_FICHIER_MAX_MIO` | taille maximale d'un fichier envoyé, en Mio (1 à 50) | `8` |
+| `CONCORD_FICHIER_MAX_MIO` | taille maximale d'un fichier envoyé, en Mio (1 à 50). Les gens la voient près du trombone | `8` |
+| `CONCORD_COMMUNAUTE_OFFICIELLE` | `oui` : une communauté d'accueil, où chaque nouveau compte entre avec le rôle « Concordien » et voit une animation de bienvenue. `non` : pas de communauté officielle | `oui` |
+| `CONCORD_COMMUNAUTE_NOM` | le nom de cette communauté (32 caractères) | `Communauté Concord` |
 
 Exemple : `CONCORD_MAX_VOIX=6 CONCORD_INSCRIPTION=invitation ./target/release/concord-serveur`
 
@@ -62,7 +65,30 @@ Exemple : `CONCORD_MAX_VOIX=6 CONCORD_INSCRIPTION=invitation ./target/release/co
 
 ## 3. Rendre le serveur joignable depuis Internet
 
-Il y a deux voies. **Tailscale est la plus simple et la plus sûre pour commencer.**
+Il y a trois voies. **Pour un simple essai avec un ami, `./partager.sh`. Pour un petit groupe de
+proches, Tailscale est la plus sûre.**
+
+### Voie 0 — Essai rapide : `./partager.sh` (aucun compte à créer, rien à régler)
+
+1. Une seule fois : `brew install cloudflared` (outil gratuit de Cloudflare ; il ouvre un lien
+   `https://….trycloudflare.com` sans compte Cloudflare).
+2. Arrête ton serveur s'il tourne dans un autre onglet, puis, dans le dossier du projet :
+   `./partager.sh`
+3. Le script lance le serveur, ouvre le lien, et affiche l'adresse et un code d'invitation
+   à envoyer à ton ami. `Ctrl+C` arrête tout : le lien cesse de marcher.
+
+Ce qu'il faut savoir :
+
+* Le lien est **public** pendant que le script tourne (seules les personnes qui ont un code
+  peuvent créer un compte). Les messages passent en https jusqu'à Cloudflare, qui relaie
+  ensuite jusqu'à ton Mac : Cloudflare peut donc *techniquement* voir le trafic des salons.
+  Les messages privés restent chiffrés de bout en bout, eux, et illisibles pour Cloudflare.
+  C'est acceptable pour un essai, pas pour un usage durable : prends alors la voie A ou B.
+* Les appels ont besoin d'aide pour relier deux réseaux : le script donne à l'appli le serveur
+  STUN public de Cloudflare (`stun.cloudflare.com`), qui voit les adresses IP des participants
+  pendant l'appel. Pour ne pas en utiliser : `CONCORD_STUN="" ./partager.sh`. Sans serveur TURN,
+  l'appel peut échouer sur certains réseaux (4G, entreprises) : voir §4.
+* Le lien change à chaque lancement ; les comptes et messages, eux, sont conservés.
 
 ### Voie A — Tailscale (aucun port ouvert sur ta box)
 

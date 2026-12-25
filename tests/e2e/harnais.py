@@ -36,7 +36,9 @@ class Monde:
         self.port_serveur = port_serveur
         self.adresse = f"http://127.0.0.1:{port_serveur}"
         env = dict(os.environ, CONCORD_ECOUTE=f"127.0.0.1:{port_serveur}", CONCORD_DONNEES=os.path.join(self.dossier, "serveur"),
-                   CONCORD_INSCRIPTION=inscription, **(extra_env or {}))
+                   CONCORD_INSCRIPTION=inscription)
+        env["CONCORD_COMMUNAUTE_OFFICIELLE"] = "non"  # les essais partent d'un serveur vide ; extra_env peut la remettre à « oui »
+        env.update(extra_env or {})
         self.log_serveur = open(os.path.join(self.dossier, "serveur.log"), "w")
         self.srv = subprocess.Popen([SERVEUR], env=env, stdout=self.log_serveur, stderr=subprocess.STDOUT, text=True)
         self.procs.append(self.srv)
@@ -68,8 +70,14 @@ class Monde:
         m = re.search(r"Code à saisir.*?\n\s*\n\s*(\S+)\s*\n", txt, re.S)
         return m.group(1) if m else None
 
-    def ouvrir(self, nom, largeur=1280, hauteur=800):
-        ctx = self.nav.new_context(viewport={"width": largeur, "height": hauteur}, permissions=["microphone", "camera"], locale="fr-FR")
+    def ouvrir(self, nom, largeur=1280, hauteur=800, telephone=False):
+        """telephone=True : un iPhone 17 Pro (402 × 874, écran tactile, 3 pixels par point, Safari mobile)."""
+        extra = {}
+        if telephone:
+            largeur, hauteur = 402, 874
+            extra = dict(is_mobile=True, has_touch=True, device_scale_factor=3,
+                         user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1")
+        ctx = self.nav.new_context(viewport={"width": largeur, "height": hauteur}, permissions=["microphone", "camera"], locale="fr-FR", **extra)
         ctx.add_init_script(path=SHIM)
         # On note chaque connexion WebRTC créée par la page, pour pouvoir lire ses statistiques.
         ctx.add_init_script("""(() => { window.__pcs = []; const O = window.RTCPeerConnection;
@@ -184,13 +192,27 @@ def creer_communaute(page, nom):
     page.wait_for_selector(f'#rail-liste [title="{nom}"].actif', timeout=10000)
 
 
-def inviter(page, utilisations=None):
+def vers_liste(page):
+    """Sur téléphone, revient de la conversation à la liste (le bouton « Retour » n'existe qu'alors) ; sans effet ailleurs."""
+    if page.is_visible("#bouton-retour"):
+        page.click("#bouton-retour")
+        page.wait_for_selector("#comm-entete, #bouton-nouvelle-conversation", state="visible", timeout=5000)
+
+
+def vers_conversation(page, selecteur="#liste-salons .salon"):
+    """Sur téléphone, ouvre la conversation depuis la liste (un salon, ou une conversation privée)."""
+    if page.is_visible("#bouton-retour"):
+        return
+    if page.is_visible(selecteur):
+        page.click(selecteur)
+        page.wait_for_selector("#bouton-retour", state="visible", timeout=5000)
+
+
+def inviter(page):
+    """Ouvre « Inviter des personnes » et relève le code partageable (créé tout seul, 30 jours)."""
+    vers_liste(page)
     page.click("#comm-entete")
     page.click("#comm-menu >> text=Inviter des personnes")
-    page.click("#invit-usages", force=True) if False else None
-    if utilisations:
-        page.select_option("#invit-usages", str(utilisations))
-    page.click("text=Créer un code")
     page.wait_for_selector("#code-genere", timeout=8000)
     code = page.inner_text("#code-genere").strip()
     page.click("text=Terminé")
@@ -227,6 +249,7 @@ def survoler(page, extrait):
 
 
 def ouvrir_admin(page, onglet="general"):
+    vers_liste(page)
     page.click("#comm-entete")
     page.click("#comm-menu >> text=Paramètres de la communauté")
     page.wait_for_selector(".voile-modale .admin-menu")

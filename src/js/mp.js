@@ -8,6 +8,8 @@ import * as A from "./actions.js";
 import { cmd, api, phrase } from "./reseau.js";
 import { crochets, contenuTexte } from "./chat.js";
 import { ouvrirModale } from "./modale.js";
+import { nbEnAttente } from "./personnes.js";
+import { estTactile } from "./plateforme.js";
 
 const { etat } = D;
 const messages = new Map(); // userId → [MessagePrive], du plus ancien au plus récent
@@ -24,6 +26,7 @@ async function connaitre(uid) {
   try {
     const u = await api("GET", `/utilisateurs/${uid}`);
     profils.set(uid, u);
+    D.noterProfil(u);
     D.retenirPseudo(uid, u.pseudo);
     return u;
   } catch {
@@ -109,11 +112,11 @@ export function afficherListe() {
         const pres = profils.get(uid)?.presence ?? "hors-ligne";
         return el("button", { type: "button", classe: "salon mp-ligne" + (uid === etat.mp.actuelle ? " actif" : "") + (n ? " non-lu" : ""), "data-uid": uid,
           "aria-current": uid === etat.mp.actuelle ? "true" : null, onClick: () => ouvrirMp(uid) },
-          el("span", { classe: "mp-avatar" }, avatar(nomDe(uid), 28), el("span", { classe: "point-statut sur-avatar", "data-statut": pres === "hors-ligne" ? "invisible" : pres })),
+          el("span", { classe: "mp-avatar" }, avatar(nomDe(uid), 28, uid), el("span", { classe: "point-statut sur-avatar", "data-statut": pres === "hors-ligne" ? "invisible" : pres })),
           el("span", { classe: "salon-nom", texte: nomDe(uid) }),
           n ? el("span", { classe: "pastille", texte: String(Math.min(n, 99)), "aria-label": `${n} message${n > 1 ? "s" : ""} non lu${n > 1 ? "s" : ""}` }) : null);
       })));
-  const total = nbNonLus();
+  const total = nbNonLus() + nbEnAttente();
   $("#rail-mp-pastille").hidden = total === 0;
   $("#rail-mp-pastille").textContent = String(Math.min(total, 99));
 }
@@ -153,7 +156,8 @@ export function afficherMessages(mode = "aucun") {
   const uid = etat.mp.actuelle;
   if (!uid) {
     zone.append(el("div", { classe: "vide" }, el("strong", { texte: "Messages privés" }),
-      el("span", { classe: "doux", texte: "Pour écrire à quelqu'un, ouvre la liste des membres d'une communauté et clique sur son nom." })));
+      el("span", { classe: "doux", texte: "Cherche quelqu'un par son pseudo pour lui écrire : vos messages restent lisibles par vous deux seulement." }),
+      el("button", { type: "button", classe: "bouton", texte: "Nouvelle conversation", onClick: () => crochets.nouvelleConversation?.() })));
     return;
   }
   zone.append(...bandeaux(uid));
@@ -181,7 +185,7 @@ export function afficherMessages(mode = "aucun") {
     const actions = el("div", { classe: "msg-actions" }, el("span", { texte: heureDe(m.cree_le) }));
     const ligne = el("article", { classe: ["msg", moi ? "moi" : "autre", suite ? "suite" : "", anime ? "entree" : ""].filter(Boolean).join(" "), "data-id": m.id, vars: { "--i": Math.max(0, i - premierAnime) } });
     if (moi) ligne.append(actions, colonne);
-    else ligne.append(el("div", { classe: "msg-avatar" }, !suite ? avatar(pseudo, 40) : null), colonne, actions);
+    else ligne.append(el("div", { classe: "msg-avatar" }, !suite ? avatar(pseudo, 40, uid) : null), colonne, actions);
     zone.append(ligne);
   });
   if (mode === "nouveau") {
@@ -223,7 +227,7 @@ export async function ouvrirMp(userId = null) {
     afficherEntete();
     afficherMessages("salon");
     cmd("mp_code", { avec: uid }).then((c) => { securite.set(uid, { verifie: c.verifie }); if (etat.mp.actuelle === uid) afficherEntete(); }).catch(() => {});
-    setTimeout(() => $("#texte-message").focus(), 60);
+    if (!estTactile()) setTimeout(() => $("#texte-message").focus(), 60); // écran tactile : pas de clavier surprise
   }
 }
 

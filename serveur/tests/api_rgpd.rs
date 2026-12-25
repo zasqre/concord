@@ -372,3 +372,76 @@ async fn les_donnees_trop_vieilles_sont_effacees_les_autres_restent() {
     // Rien d'autre à faire : un deuxième passage ne trouve plus rien.
     assert_eq!(rgpd::purger(&s.e).unwrap(), rgpd::Purge::default());
 }
+
+fn petit_png() -> Vec<u8> {
+    let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+    v.extend_from_slice(&13u32.to_be_bytes());
+    v.extend_from_slice(b"IHDR");
+    v.extend_from_slice(&32u32.to_be_bytes());
+    v.extend_from_slice(&32u32.to_be_bytes());
+    v.extend_from_slice(&[8, 6, 0, 0, 0]);
+    v.extend(std::iter::repeat_n(0x5Au8, 200));
+    v
+}
+
+#[tokio::test]
+async fn contacts_images_invitations_et_bots_sont_exportes_puis_effaces_avec_le_compte() {
+    let s = demarrer().await;
+    let owner = s.inscrire("proprio").await;
+    let zoe = s.inscrire("zoe_a_effacer").await;
+    let bobby = s.inscrire("bobby").await;
+    let carl = s.inscrire("carlito").await;
+    let dana = s.inscrire("danadana").await;
+    let (comm, _) = s.communaute(&owner, "Maison").await;
+    s.faire_rejoindre(&owner, &comm, &zoe).await;
+
+    // Zoé : photo + bannière + couleur, un contact accepté, une demande envoyée, une demande reçue,
+    // une invitation reçue, une invitation envoyée, un bot créé.
+    assert_eq!(s.octets(Method::PUT, "/moi/avatar", Some(&zoe.jeton), petit_png()).await.0, 200);
+    assert_eq!(s.octets(Method::PUT, "/moi/banniere", Some(&zoe.jeton), petit_png()).await.0, 200);
+    assert_eq!(s.patch("/moi", &zoe, json!({"couleur": "#aa3355"})).await.0, 200);
+    s.put_vide(&format!("/contacts/{}", bobby.id), &zoe).await;
+    s.put_vide(&format!("/contacts/{}", zoe.id), &bobby).await; // contacts
+    s.put_vide(&format!("/contacts/{}", carl.id), &zoe).await; // envoyée
+    s.put_vide(&format!("/contacts/{}", zoe.id), &dana).await; // reçue
+    let (c2, _) = s.communaute(&bobby, "Chez Bobby").await;
+    assert_eq!(s.post(&format!("/communautes/{c2}/inviter"), &bobby, json!({"utilisateur_id": zoe.id})).await.0, 201);
+    let modo = s.role(&owner, &comm, "Admin", GERER_BOTS | CREER_INVITATION).await;
+    s.put_vide(&format!("/communautes/{comm}/membres/{}/roles/{modo}", zoe.id), &owner).await;
+    assert_eq!(s.post(&format!("/communautes/{comm}/inviter"), &zoe, json!({"utilisateur_id": carl.id})).await.0, 201);
+    let (st, bot) = s.post(&format!("/communautes/{comm}/bots"), &zoe, json!({"nom": "robotzoe"})).await;
+    assert_eq!(st, 201, "{bot}");
+
+    let (st, v) = s.get("/moi/export", &zoe).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["profil"]["couleur_de_profil"], "#aa3355");
+    let genres: Vec<&str> = v["images_de_profil"].as_array().unwrap().iter().map(|i| i["genre"].as_str().unwrap()).collect();
+    assert_eq!(genres, ["avatar", "banniere"]);
+    assert_eq!(v["contacts"][0]["pseudo"], "bobby");
+    let sens: Vec<&str> = v["demandes_de_contact"].as_array().unwrap().iter().map(|d| d["sens"].as_str().unwrap()).collect();
+    assert!(sens.contains(&"envoyee") && sens.contains(&"recue"), "{sens:?}");
+    let inv: Vec<&str> = v["invitations_a_des_communautes"].as_array().unwrap().iter().map(|d| d["sens"].as_str().unwrap()).collect();
+    assert!(inv.contains(&"recue") && inv.contains(&"envoyee"), "{inv:?}");
+    assert_eq!(v["bots_crees"][0]["nom"], "robotzoe");
+    // L'export ne contient ni les octets de l'image ni le jeton du bot.
+    assert!(!v.to_string().contains(bot["jeton"].as_str().unwrap()));
+
+    // Zoé est administratrice d'une communauté qu'elle ne possède pas : elle peut supprimer son compte.
+    let avant = tout_le_contenu(&s).to_lowercase();
+    assert!(avant.contains(&zoe.id.to_lowercase()));
+    assert_eq!(s.post("/moi/suppression", &zoe, json!({"mot_de_passe": MDP, "supprimer_messages": true})).await.0, 204);
+    let apres = tout_le_contenu(&s).to_lowercase();
+    for (quoi, motif) in [("son identifiant", zoe.id.to_lowercase()), ("son pseudo", "zoe_a_effacer".to_string())] {
+        if let Some(i) = apres.find(&motif) {
+            let debut = apres[..i].rfind('\n').map_or(0, |x| x + 1);
+            let fin = apres[i..].find('\n').map_or(apres.len(), |x| i + x);
+            panic!("{quoi} est resté dans la base : {}", &apres[debut..fin]);
+        }
+    }
+    assert_eq!(s.compter("SELECT COUNT(*) FROM images"), 0);
+    assert_eq!(s.compter("SELECT COUNT(*) FROM contacts"), 0);
+    assert_eq!(s.compter("SELECT COUNT(*) FROM demandes_contact"), 0);
+    assert_eq!(s.compter("SELECT COUNT(*) FROM invitations_directes"), 0);
+    // Le bot qu'elle a créé reste (il appartient à la communauté), mais sans lien avec elle.
+    assert_eq!(s.compter("SELECT COUNT(*) FROM bots WHERE cree_par IS NULL"), 1);
+}

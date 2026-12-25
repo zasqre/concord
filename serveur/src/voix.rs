@@ -334,7 +334,7 @@ pub fn appel_inviter(e: &E, uid: &str, pseudo: &str, conn: u64, a_uid: &str) -> 
     e.db.avec(|c| {
         // Mêmes règles que les messages privés : on ne sonne que chez quelqu'un qu'on connaît,
         // qui ne nous a pas bloqué. Sinon la réponse est « introuvable » (on ne révèle rien).
-        if !permissions::partagent_communaute(c, uid, a_uid)? || permissions::bloque_entre(c, uid, a_uid)? {
+        if !permissions::se_connaissent(c, uid, a_uid)? || permissions::bloque_entre(c, uid, a_uid)? {
             return Err(Erreur::introuvable());
         }
         Ok(())

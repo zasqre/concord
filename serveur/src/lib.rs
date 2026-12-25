@@ -2,6 +2,7 @@
 //! chiffrés de bout en bout, appels.
 
 pub mod auth;
+pub mod bots;
 pub mod communautes;
 pub mod config;
 pub mod db;
@@ -9,16 +10,19 @@ pub mod erreur;
 pub mod etat;
 pub mod extracteurs;
 pub mod fichiers;
+pub mod images;
 pub mod lecteurs;
 pub mod limiteur;
 pub mod messages;
 pub mod mp;
+pub mod officielle;
 pub mod permissions;
 pub mod rgpd;
 pub mod sauvegardes;
 pub mod secours;
 pub mod securite;
 pub mod signalements;
+pub mod social;
 pub mod util;
 pub mod valid;
 pub mod voix;
@@ -63,6 +67,36 @@ pub fn build_router(e: E) -> Router {
         .route("/confidentialite", get(rgpd::politique))
         .route("/compte/recuperation", post(secours::recuperer))
         .route("/utilisateurs/{id}", get(auth::utilisateur))
+        // ── Photos, bannières, icônes ──
+        .route(
+            "/moi/avatar",
+            put(images::avatar_envoyer).delete(images::avatar_retirer).layer(DefaultBodyLimit::max(concord_protocole::limites::AVATAR_MAX_OCTETS + 4096)),
+        )
+        .route(
+            "/moi/banniere",
+            put(images::banniere_envoyer).delete(images::banniere_retirer).layer(DefaultBodyLimit::max(concord_protocole::limites::BANNIERE_MAX_OCTETS + 4096)),
+        )
+        .route("/utilisateurs/{id}/avatar", get(images::avatar_lire))
+        .route("/utilisateurs/{id}/banniere", get(images::banniere_lire))
+        .route(
+            "/communautes/{id}/icone",
+            put(images::icone_envoyer).delete(images::icone_retirer).get(images::icone_lire).layer(DefaultBodyLimit::max(concord_protocole::limites::AVATAR_MAX_OCTETS + 4096)),
+        )
+        // ── Personnes et contacts ──
+        .route("/personnes", get(social::personnes))
+        .route("/contacts", get(social::contacts))
+        .route("/contacts/{uid}", put(social::demander_contact).delete(social::retirer_contact))
+        // ── Invitations à une personne ──
+        .route("/communautes/{comm}/inviter", post(social::inviter))
+        .route("/communautes/{comm}/invitations-envoyees", get(social::invitations_envoyees))
+        .route("/communautes/{comm}/invitations-envoyees/{id}", delete(social::annuler_invitation_envoyee))
+        .route("/invitations-recues", get(social::invitations_recues))
+        .route("/invitations-recues/{id}", delete(social::refuser_invitation_recue))
+        .route("/invitations-recues/{id}/acceptation", post(social::accepter_invitation_recue))
+        // ── Bots ──
+        .route("/communautes/{comm}/bots", get(bots::lister).post(bots::creer))
+        .route("/communautes/{comm}/bots/{bid}", delete(bots::supprimer))
+        .route("/communautes/{comm}/bots/{bid}/jeton", post(bots::reinitialiser))
         .route("/invitations-serveur", post(auth::creer_invitation_serveur))
         // ── Communautés ──
         .route("/communautes", post(communautes::creer).get(communautes::lister))

@@ -6,6 +6,7 @@ import * as D from "./donnees.js";
 import * as A from "./actions.js";
 import { phrase } from "./reseau.js";
 import { etat, allerAuMessage, crochets, clignoterDansFil } from "./chat.js";
+import { estMac } from "./plateforme.js";
 
 const filtres = { texte: "", auteur: "", salon: "", semaine: false };
 let resultats = [];
@@ -112,7 +113,7 @@ function afficherResultats() {
         type: "button", role: "option", id: `resultat-${i}`, classe: "resultat" + (i === actif ? " actif" : ""),
         "aria-selected": String(i === actif), onClick: () => ouvrirResultat(i),
       },
-        avatar(r.auteur_pseudo, 34),
+        avatar(r.auteur_pseudo, 34, r.auteur_id),
         el("span", { classe: "resultat-corps" },
           el("span", { classe: "resultat-tete" },
             el("strong", { classe: "pseudo-couleur", vars: varsCouleur(r.auteur_pseudo), texte: D.nomAffiche(r.auteur_id, r.auteur_pseudo) }),
@@ -195,7 +196,7 @@ async function ouvrirResultat(i) {
 }
 
 export function initRecherche() {
-  $("#raccourci-recherche").textContent = /Mac/i.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
+  $("#raccourci-recherche").textContent = estMac ? "⌘K" : "Ctrl K";
   $("#bouton-recherche").addEventListener("click", ouvrirRecherche);
   $("#recherche-fermer").addEventListener("click", () => fermerRecherche());
   $("#voile-recherche").addEventListener("mousedown", (e) => { if (e.target.id === "voile-recherche") fermerRecherche(); });

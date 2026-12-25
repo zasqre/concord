@@ -162,6 +162,32 @@ impl Etat {
         );
     }
 
+    /// Envoie à toutes les personnes connectées qui peuvent voir ce profil (et à tes autres appareils) la version à jour.
+    pub fn annoncer_profil(&self, utilisateur: &str) {
+        let Ok(mut dest) = self.voisins_en_ligne(utilisateur) else { return };
+        let Ok(Some(u)) = self.db.avec(|c| crate::lecteurs::utilisateur_public(c, &self.hub, utilisateur)) else {
+            return;
+        };
+        if !dest.iter().any(|d| d == utilisateur) {
+            dest.push(utilisateur.to_string());
+        }
+        // Les contacts (hors communauté commune) la reçoivent aussi.
+        let contacts = self
+            .db
+            .avec(|c| {
+                let mut st = c.prepare_cached("SELECT CASE WHEN a_id = ?1 THEN b_id ELSE a_id END FROM contacts WHERE a_id = ?1 OR b_id = ?1")?;
+                let lignes = st.query_map([utilisateur], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(lignes)
+            })
+            .unwrap_or_default();
+        for c in contacts {
+            if self.hub.en_ligne(&c) && !dest.contains(&c) {
+                dest.push(c);
+            }
+        }
+        self.diffuser(&dest, &Evenement::ProfilMaj(u));
+    }
+
     /// Mode lent : vrai si `utilisateur` doit encore attendre dans ce salon.
     pub fn mode_lent_restant(&self, salon: &str, utilisateur: &str, delai_s: u32) -> Option<u64> {
         if delai_s == 0 {

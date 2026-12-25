@@ -20,7 +20,7 @@ const parentDuFil = () => D.listeDe(etat.salonId).find((m) => m.id === etat.filI
 
 function blocMessage(m, parent) {
   return el("article", { classe: "fil-msg" + (parent ? " parent" : ""), "data-id": m.id },
-    avatar(m.auteur_pseudo, parent ? 40 : 32),
+    avatar(m.auteur_pseudo, parent ? 40 : 32, m.auteur_id),
     el("div", { classe: "fil-msg-col" },
       el("div", { classe: "msg-nom" }, elementPseudo(m.auteur_id, m.auteur_pseudo), el("span", { classe: "msg-heure", texte: heureDe(m.cree_le) })),
       el("div", { classe: "bulle" }, ...contenuTexte(m.texte))),

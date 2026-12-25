@@ -4,7 +4,7 @@
 > Lis d'abord `docs/` : [GUIDE-SERVEUR.md](docs/GUIDE-SERVEUR.md) (lancer le serveur),
 > [ARCHITECTURE.md](docs/ARCHITECTURE.md) (comment c'est fait, ce qui a été testé),
 > [SECURITE.md](docs/SECURITE.md) (ce qui est protégé, ce qui ne l'est pas),
-> [IDEES.md](docs/IDEES.md) (la suite possible).
+> [IDEES.md](docs/IDEES.md) (la suite possible), [BOTS.md](docs/BOTS.md) (écrire un bot).
 >
 > **Avant d'inviter du monde, lis [RGPD.md](docs/RGPD.md)** : tu deviens responsable des données des gens.
 > Il y a aussi un [registre à remplir](docs/REGISTRE-TRAITEMENTS.md), une
@@ -45,6 +45,17 @@ npm run build        # crée l'application finale : src-tauri/target/release/bun
 `npm run build` te donne `Concord.app` (dossier `macos/`) et un `.dmg` (dossier `dmg/`).
 Pour tester les calculs Rust sans ouvrir de fenêtre : `cd src-tauri && cargo test`.
 
+### Les commandes, toutes depuis ce dossier (rien à faire dans les sous-dossiers)
+
+| Tu veux | Tape |
+|---|---|
+| Ouvrir l'appli pour essayer | `npm run dev` |
+| Lancer ton serveur sur ce Mac | `./serveur.sh` (ou `npm run serveur`) |
+| Le partager avec un ami ou ton iPhone | `./partager.sh` (ou `npm run partager`) |
+| Installer sur ton iPhone | `bash iphone.sh` (ou `npm run iphone`) |
+| Publier une mise à jour | `./publier.sh 0.3.0` (ou `npm run publier -- 0.3.0`) |
+| Lancer tous les tests | `npm run tester` |
+
 ## 2. Où est quoi
 
 | Fichier / dossier | Rôle |
@@ -65,6 +76,9 @@ Pour tester les calculs Rust sans ouvrir de fenêtre : `cd src-tauri && cargo te
 | `NOTES.md` | Les notes de la prochaine version (affichées dans la fenêtre de mise à jour) |
 | `configurer-maj.sh` | Le script de mise en place, à lancer une seule fois |
 | `publier.sh` | Le script qui publie une nouvelle version |
+| `partager.sh` | Lance ton serveur et ouvre un lien https pour qu'un ami l'essaie, sans compte à créer (voir `docs/GUIDE-SERVEUR.md`, voie 0) |
+| `serveur.sh` | Compile (si besoin) et lance ton serveur sur ce Mac |
+| `iphone.sh` | Prépare et lance Concord sur ton iPhone (vérifie Xcode, Rust, CocoaPods, crée le projet Xcode). Guide pas à pas : `docs/IPHONE.md` |
 
 Tes données sont dans `~/Library/Application Support/com.concord.messagerie/` (`salons.json`, `reglages.json`).
 Au tout premier lancement, si tu as des salons dans l'ancienne appli Rust (egui), ils sont repris automatiquement.
@@ -150,6 +164,10 @@ Dans l'onglet **Actions** du dépôt, tu vois GitHub compiler (10 à 20 min). En
 > **Tout changement passe par une nouvelle version**, même un simple changement de couleur : l'interface est *dans* l'application. Il n'y a rien à « envoyer » à part : la mise à jour remplace l'appli entière.
 >
 > Le **numéro de version** est dans `src-tauri/Cargo.toml` (ligne `version = "…"`). C'est la seule source : l'appli l'affiche à côté du logo et dans les réglages, et la mise à jour ne se déclenche que si le numéro publié est **plus grand**.
+
+### Sur iPhone
+
+Il n'y a **pas** de mise à jour dans l'appli sur iPhone : tape `bash iphone.sh` et suis `docs/IPHONE.md`. Les nouvelles versions s'y installent depuis Xcode.
 
 ### Limites à connaître
 

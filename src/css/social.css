@@ -1,0 +1,239 @@
+/* =========================================================
+   Personnes, photos, bannières, listes déroulantes, rôles et bienvenue.
+   Tout passe par les variables du thème : rien n'est écrit en dur ici.
+   ========================================================= */
+
+/* ---------- Listes déroulantes à la charte (remplacent les <select> du système) ---------- */
+.sel { position: relative; display: block; width: 100%; }
+.sel-source {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: 0; pointer-events: none; z-index: -1;
+}
+.sel-bouton {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  text-align: left; cursor: pointer; color: var(--texte);
+}
+.sel-bouton:disabled { opacity: 0.55; cursor: not-allowed; }
+.sel-texte { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel-texte.vide { color: var(--texte-faible); }
+.sel-bouton .ico { width: 18px; height: 18px; flex: none; color: var(--texte-doux); transition: transform 0.15s; }
+.sel-bouton[aria-expanded="true"] .ico { transform: rotate(180deg); }
+.sel-bouton[aria-expanded="true"] { border-color: var(--texte); box-shadow: 0 0 0 3px var(--focus); }
+.sel-liste {
+  position: fixed; z-index: 400; margin: 0; padding: 6px; list-style: none; overflow-y: auto;
+  animation: popover-in 0.12s ease-out;
+}
+.sel-liste.au-dessus { transform-origin: bottom; }
+.sel-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 9px 12px; border-radius: 9px; cursor: pointer; font-size: 15px; line-height: 1.3;
+}
+.sel-option .ico { width: 16px; height: 16px; flex: none; color: var(--accent-texte); }
+.sel-option.actif { background: var(--survol); }
+.sel-option[aria-selected="true"] { font-weight: 700; }
+.sel-option.desactivee { color: var(--texte-faible); cursor: not-allowed; }
+.grille-champs .sel, .modale-form .sel { margin: 0; }
+
+/* ---------- Photos de profil et icônes ---------- */
+.avatar { position: relative; overflow: hidden; }
+.avatar.avec-photo { background: var(--champ); color: transparent; }
+.avatar.avec-photo img, .nom-court.avec-photo img, .comm-icone.avec-photo img, .banniere.avec-photo img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit;
+}
+.avatar.bot-avatar { background: var(--survol); color: var(--texte-doux); }
+.avatar.bot-avatar .ico { width: 55%; height: 55%; }
+
+/* ---------- Bannière du profil ---------- */
+.banniere {
+  position: relative; overflow: hidden; width: 100%; height: 88px;
+  background: var(--banniere, var(--survol)); border-bottom: 1px solid var(--bordure);
+}
+.carte-membre.avec-banniere .cp-tete { margin-top: -34px; align-items: flex-end; position: relative; }
+.carte-membre.avec-banniere .cp-tete .avatar { border: 4px solid var(--flottant); box-sizing: content-box; }
+.carte-membre.avec-banniere .cp-nom { padding-bottom: 4px; min-width: 0; }
+
+/* ---------- Choix de couleur ---------- */
+.couleurs { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; align-items: center; }
+.couleur-pastille, .couleur-vide {
+  position: relative; width: 30px; height: 30px; padding: 0; border-radius: 50%;
+  border: 2px solid var(--bordure-forte); background: var(--c, var(--survol)); cursor: pointer;
+  display: grid; place-items: center; color: var(--sur-accent);
+  transition: transform 0.12s;
+}
+.couleur-pastille:hover, .couleur-vide:hover { transform: scale(1.1); }
+.couleur-pastille.choisi, .couleur-vide.choisi { outline: 2px solid var(--texte); outline-offset: 2px; border-color: var(--fond); }
+.couleur-pastille .ico { width: 16px; height: 16px; mix-blend-mode: difference; color: #fff; }
+.couleur-vide { background: transparent; color: var(--texte-faible); }
+.couleur-vide .ico { width: 16px; height: 16px; }
+.couleur-autre { overflow: hidden; background: conic-gradient(from 0deg, #e5484d, #f5a524, #3dd68c, #3b9eff, #8e4ec6, #e5484d); }
+.couleur-autre[style*="--c: #"], .couleur-autre.choisi { background: var(--c); }
+.couleur-autre .ico { color: #fff; mix-blend-mode: normal; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
+.couleur-natif { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
+/* ---------- Nouvelle conversation / inviter ---------- */
+.mp-nouvelle { margin: 4px 8px 12px; width: calc(100% - 16px); position: relative; }
+.mp-nouvelle .pastille {
+  min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center; border-radius: 10px;
+  background: var(--danger); color: var(--toast-texte, #fff); font-weight: 800; font-size: 11.5px; line-height: 1; margin-left: 2px;
+}
+.mp-nouvelle .pastille[hidden] { display: none; }
+.modale.generique.modale-personnes, .modale.generique.modale-inviter { width: min(520px, 100%); }
+.personnes-titre { font-size: 14px; font-weight: 700; color: var(--texte-doux); margin: 14px 0 6px; }
+.personnes-liste, .personnes-attente { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.personnes-attente:empty { display: none; }
+/* La croix « effacer » native des champs de recherche est bleue et ne suit pas les thèmes : on la retire (Échap et la sélection suffisent). */
+input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+.personnes-liste { max-height: min(340px, 45vh); overflow-y: auto; padding-right: 2px; }
+.personne {
+  display: flex; align-items: center; gap: 12px; padding: 9px 12px;
+  border: 1.5px solid var(--bordure); border-radius: 12px;
+}
+.personne:hover { border-color: var(--bordure-forte); }
+.personne .avatar { --t: 38px; }
+.personne-nom { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.personne-nom strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.personne-nom .petit-texte { margin: 0; }
+.personne-actions { display: flex; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.personne-actions .bouton .ico { width: 16px; height: 16px; }
+
+/* ---------- Mon profil : photo, bannière, couleur ---------- */
+.modale.generique.modale-profil-edition { width: min(540px, 100%); }
+.pe-apercu { position: relative; border: 1.5px solid var(--bordure); border-radius: 14px; overflow: hidden; background: var(--fond); }
+.pe-apercu .banniere { height: 120px; }
+.pe-avatar { margin: -42px 0 0 18px; position: relative; width: fit-content; }
+.pe-avatar .avatar { border: 5px solid var(--fond); box-sizing: content-box; }
+.pe-nom { padding: 6px 18px 16px; display: flex; flex-direction: column; gap: 2px; }
+.pe-boutons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.pe-boutons .ico { width: 16px; height: 16px; }
+.pe-limites { margin-top: 4px; }
+
+/* ---------- Communauté : icône, bandeau, modèles de rôles ---------- */
+.comm-icone {
+  --t: 64px; position: relative; flex: none; display: grid; place-items: center; overflow: hidden;
+  width: var(--t); height: var(--t); border-radius: 18px;
+  border: 1.5px solid var(--bordure-forte); background: var(--champ); font-size: 22px; font-weight: 800; font-stretch: 75%;
+}
+.identite-comm { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+.identite-boutons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.identite-boutons .ico { width: 16px; height: 16px; }
+.bandeau-info {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; margin: 0 0 6px;
+  border: 1.5px solid var(--bordure-forte); border-radius: 12px; background: var(--survol); color: var(--texte-doux); font-size: 14px;
+}
+.bandeau-info .ico { width: 18px; height: 18px; flex: none; margin-top: 1px; color: var(--accent-texte); }
+.rail-bouton .nom-court { position: relative; display: grid; place-items: center; width: 100%; height: 100%; overflow: hidden; border-radius: inherit; }
+.rail-bouton.avec-icone { overflow: visible; }
+.rail-bouton.officielle::after {
+  content: ""; position: absolute; left: -2px; top: -2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--fond-2);
+}
+.modale.generique.modale-role { width: min(560px, 100%); }
+.modeles-roles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 8px; }
+.modele-role {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px;
+  border: 1.5px solid var(--bordure-forte); border-radius: 12px; background: var(--champ); color: var(--texte);
+}
+.modele-role:hover { border-color: var(--texte-faible); }
+.modele-role.choisi { border-color: var(--texte); box-shadow: 0 0 0 3px var(--focus); }
+.modele-role .petit-texte { margin: 0; }
+.perm-groupe { grid-column: 1 / -1; margin: 14px 0 2px; font-size: 13px; font-weight: 700; color: var(--texte-doux); }
+.perm-groupe:first-child { margin-top: 4px; }
+.modale.generique.modale-jeton { width: min(560px, 100%); }
+.modale.generique.modale-jeton .code { word-break: break-all; }
+
+/* ---------- Réglages : curseurs et choix ---------- */
+.curseur { display: flex; align-items: center; gap: 12px; }
+.curseur input[type="range"] {
+  flex: 1; min-width: 0; height: 28px; margin: 0; background: transparent; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+}
+.curseur input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--p, 50%), var(--bordure-forte) var(--p, 50%));
+}
+.curseur input[type="range"]::-moz-range-track { height: 6px; border-radius: 999px; background: var(--bordure-forte); }
+.curseur input[type="range"]::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--accent); }
+.curseur input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-top: -7px; border-radius: 50%;
+  background: var(--accent); border: 3px solid var(--flottant); box-shadow: 0 0 0 1px var(--bordure-forte), 0 1px 3px rgb(0 0 0 / 0.25);
+}
+.curseur input[type="range"]::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 3px solid var(--flottant); box-shadow: 0 0 0 1px var(--bordure-forte);
+}
+.curseur input[type="range"]:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 4px; border-radius: 6px; }
+.curseur output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--texte-doux); }
+.options-accent { display: flex; flex-direction: column; gap: 8px; }
+
+/* ---------- Bienvenue dans la communauté officielle ---------- */
+.bienvenue {
+  position: fixed; inset: 0; z-index: 500; display: grid; place-items: center; padding: 20px;
+  background: var(--voile); overflow: hidden;
+  animation: bv-fond 0.35s ease-out both;
+}
+.bienvenue.sortie { animation: bv-fond-sortie 0.28s ease-in both; }
+.bv-carte {
+  position: relative; width: min(500px, 100%); padding: 34px 32px 28px; text-align: center;
+  background: var(--flottant); border: 1px solid var(--bordure-forte); border-radius: 22px; box-shadow: var(--ombre-flottant);
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  animation: bv-carte 0.6s cubic-bezier(0.2, 1.1, 0.3, 1) 0.1s both;
+}
+.bv-logo { width: 72px; height: 72px; animation: bv-logo 0.9s cubic-bezier(0.2, 1.2, 0.3, 1) 0.25s both; }
+.bv-logo svg { width: 100%; height: 100%; }
+.bv-carte h2 { font-size: 34px; line-height: 1.05; overflow-wrap: anywhere; }
+.bv-sous-titre { margin: 0; color: var(--texte-doux); max-width: 38ch; }
+.bv-role { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 4px; animation: bv-pop 0.55s cubic-bezier(0.2, 1.4, 0.3, 1) 0.8s both; }
+.bv-role-pastille {
+  padding: 8px 18px; border-radius: 999px; font-size: 16px;
+  border: 1.5px solid var(--rc); background: color-mix(in srgb, var(--rc) 16%, var(--flottant));
+}
+.bv-role-pastille i { width: 12px; height: 12px; }
+.bv-points { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left; width: 100%; }
+.bv-points li { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; color: var(--texte-doux); opacity: 0; animation: bv-ligne 0.4s ease-out both; }
+.bv-points li:nth-child(1) { animation-delay: 1.1s; }
+.bv-points li:nth-child(2) { animation-delay: 1.25s; }
+.bv-points li:nth-child(3) { animation-delay: 1.4s; }
+.bv-points .ico { width: 18px; height: 18px; flex: none; margin-top: 2px; color: var(--accent-texte); }
+.bv-bouton { margin-top: 10px; width: 100%; animation: bv-ligne 0.4s ease-out 1.6s both; }
+.bv-confettis { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.bv-confettis i {
+  position: absolute; top: -20px; left: var(--x); width: var(--t); height: calc(var(--t) * 1.6); background: var(--c);
+  border-radius: 2px; transform: rotate(var(--r)); opacity: 0;
+  animation: bv-tombe 3.2s ease-in var(--d) 1 both;
+}
+@keyframes bv-fond { from { opacity: 0; } }
+@keyframes bv-fond-sortie { to { opacity: 0; } }
+@keyframes bv-carte { from { opacity: 0; transform: translateY(24px) scale(0.94); } }
+@keyframes bv-logo { from { opacity: 0; transform: scale(0.3) rotate(-30deg); } }
+@keyframes bv-pop { from { opacity: 0; transform: scale(0.5); } }
+@keyframes bv-ligne { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes bv-tombe {
+  0% { opacity: 0; transform: translateY(0) rotate(var(--r)); }
+  10% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(105vh) rotate(calc(var(--r) + 540deg)); }
+}
+.bienvenue.sans-animation, .bienvenue.sans-animation * { animation: none !important; }
+.bienvenue.sans-animation .bv-points li { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .bienvenue, .bienvenue * { animation: none !important; }
+  .bv-points li { opacity: 1; }
+  .bv-confettis { display: none; }
+}
+
+@media (max-width: 640px) {
+  .modeles-roles { grid-template-columns: 1fr; }
+  .personne { flex-wrap: wrap; }
+  .personne-actions { width: 100%; justify-content: flex-start; }
+}
+
+/* ---------- Taille du texte des messages (réglage) ---------- */
+.bulle { font-size: var(--taille-messages, 16px); }
+html.compact .bulle { font-size: calc(var(--taille-messages, 16px) - 1px); }
+.fil-msg .bulle { font-size: calc(var(--taille-messages, 16px) - 0.5px); }
+.bloc.inactif .reglage:not(:has(#notif-sons)) { opacity: 0.5; }
+#bloc-sons.inactif { opacity: 0.5; pointer-events: none; }
+
+/* Recherche : le sélecteur d'un filtre se fond dans la pastille (sans cadre ni fond propres) */
+.filtre .sel { display: inline-flex; }
+.filtre .sel-bouton { width: auto; height: auto; min-height: 0; padding: 0 2px 0 4px; border: 0; border-radius: 0; background: transparent; box-shadow: none; font: inherit; color: inherit; gap: 4px; }
+.filtre .sel-bouton[aria-expanded="true"] { box-shadow: none; }
+.filtre .sel-bouton .ico { width: 15px; height: 15px; }

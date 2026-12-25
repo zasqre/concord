@@ -58,7 +58,7 @@ async fn parcours_complet_par_les_commandes() {
 
     let code = m.code_premier();
     let r = alice
-        .executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": 1, "age_confirme": true}))
+        .executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true}))
         .await
         .unwrap();
     let ida = r["moi"]["id"].as_str().unwrap().to_string();
@@ -66,7 +66,7 @@ async fn parcours_complet_par_les_commandes() {
     attendre(&ja, "concord-evt", |v| v["type"] == "connecte").await;
 
     let r = bob
-        .executer("inscrire", json!({"adresse": m.url, "pseudo": "bobby", "mot_de_passe": MDP, "politique_acceptee": 1, "age_confirme": true}))
+        .executer("inscrire", json!({"adresse": m.url, "pseudo": "bobby", "mot_de_passe": MDP, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true}))
         .await
         .unwrap();
     let idb = r["moi"]["id"].as_str().unwrap().to_string();
@@ -124,7 +124,7 @@ async fn l_interface_ne_peut_pas_contourner_le_noyau() {
     let p = poste();
     let (a, _) = appli(&p);
     let code = m.code_premier();
-    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": 1, "age_confirme": true})).await.unwrap();
+    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true})).await.unwrap();
     for (methode, chemin) in [
         ("GET", "/mp/boite?appareil=abcdefgh"),
         ("POST", "/mp/accuser"),
@@ -134,6 +134,9 @@ async fn l_interface_ne_peut_pas_contourner_le_noyau() {
         ("POST", "/deconnexion"),
         ("GET", "/ws"),
         ("GET", "/utilisateurs/abc/appareils"),
+        ("PUT", "/moi/avatar"),
+        ("GET", "/utilisateurs/abc/avatar"),
+        ("DELETE", "/communautes/abc/icone"),
         ("GET", "http://evil.example/x"),
         ("GET", "//evil.example/x"),
         ("GET", "/../../etc/passwd"),
@@ -158,7 +161,7 @@ async fn reprise_apres_relance_et_deconnexion() {
     let p = poste();
     let (a, _) = appli(&p);
     let code = m.code_premier();
-    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": 1, "age_confirme": true})).await.unwrap();
+    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true})).await.unwrap();
     let s = a.executer("session_enregistree", json!({})).await.unwrap();
     assert_eq!(s["pseudo"], "alice");
     assert!(!s.to_string().contains("jeton") && !s.to_string().contains(MDP));
@@ -184,7 +187,7 @@ async fn supprimer_son_compte_efface_aussi_les_donnees_de_cet_appareil() {
     let p = poste();
     let (a, _) = appli(&p);
     let code = m.code_premier();
-    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": 1, "age_confirme": true})).await.unwrap();
+    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true})).await.unwrap();
     // Il y a des données locales (dossier du compte avec la base chiffrée) et une clé dans le coffre.
     let dossiers = |p: &Poste2| -> Vec<String> {
         std::fs::read_dir(&p.dossier)
@@ -218,7 +221,7 @@ async fn session_revoquee_ailleurs_est_signalee_et_oubliee() {
     let (a1, j1) = appli(&p1);
     let (a2, _) = appli(&p2);
     let code = m.code_premier();
-    a1.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": 1, "age_confirme": true})).await.unwrap();
+    a1.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true})).await.unwrap();
     attendre(&j1, "concord-evt", |v| v["type"] == "connecte").await;
     a2.executer("connecter", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP})).await.unwrap();
     a2.executer("api", json!({"methode": "POST", "chemin": "/deconnexion-partout"})).await.unwrap();
@@ -246,4 +249,51 @@ async fn erreurs_lisibles_pour_l_interface() {
     assert_eq!(e.genre, "invalide");
     let e = a.executer("connecter", json!({"adresse": "http://127.0.0.1:1", "pseudo": "a", "mot_de_passe": "b"})).await.unwrap_err();
     assert_eq!(e.genre, "reseau");
+}
+
+fn png_de_test() -> Vec<u8> {
+    let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+    v.extend_from_slice(&13u32.to_be_bytes());
+    v.extend_from_slice(b"IHDR");
+    v.extend_from_slice(&16u32.to_be_bytes());
+    v.extend_from_slice(&16u32.to_be_bytes());
+    v.extend_from_slice(&[8, 6, 0, 0, 0]);
+    v.extend(std::iter::repeat_n(0x42u8, 100));
+    v
+}
+
+#[tokio::test]
+async fn photo_de_profil_envoyee_lue_et_retiree_par_les_commandes() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let m = demarrer().await;
+    let p = poste();
+    let (a, _) = appli(&p);
+    let code = m.code_premier();
+    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true})).await.unwrap();
+    let moi = a.executer("moi", json!({})).await.unwrap();
+    let id = moi["id"].as_str().unwrap().to_string();
+
+    let r = a.executer("image_envoyer", json!({"genre": "avatar", "donnees": b64.encode(png_de_test())})).await.unwrap();
+    assert_eq!(r["version"], 1, "{r}");
+    let lu = a.executer("image_lire", json!({"genre": "avatar", "id": id})).await.unwrap();
+    assert_eq!(lu["genre"], "image/png");
+    assert_eq!(b64.decode(lu["donnees"].as_str().unwrap()).unwrap(), png_de_test());
+    // Pas de bannière : « introuvable », proprement.
+    let e = a.executer("image_lire", json!({"genre": "banniere", "id": id})).await.unwrap_err();
+    assert_eq!(e.statut, Some(404), "{e:?}");
+    // Refus côté application : vide, ou mal encodé, ou icône sans communauté, ou identifiant piégé.
+    for corps in [
+        json!({"genre": "avatar", "donnees": ""}),
+        json!({"genre": "avatar", "donnees": "pas du base64 !!"}),
+        json!({"genre": "icone", "donnees": b64.encode(png_de_test())}),
+        json!({"genre": "avatar", "donnees": b64.encode(vec![0u8; 3 * 1024 * 1024])}),
+    ] {
+        assert_eq!(a.executer("image_envoyer", corps.clone()).await.unwrap_err().genre, "invalide", "{corps}");
+    }
+    assert_eq!(a.executer("image_lire", json!({"genre": "avatar", "id": "../../etc/passwd"})).await.unwrap_err().genre, "invalide");
+    assert_eq!(a.executer("image_lire", json!({"genre": "avatar"})).await.unwrap_err().genre, "invalide");
+    assert_eq!(a.executer("image_lire", json!({"genre": "gif", "id": id})).await.unwrap_err().genre, "invalide");
+    a.executer("image_retirer", json!({"genre": "avatar"})).await.unwrap();
+    assert_eq!(a.executer("image_lire", json!({"genre": "avatar", "id": id})).await.unwrap_err().statut, Some(404));
 }

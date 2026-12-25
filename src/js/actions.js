@@ -34,12 +34,15 @@ export async function ouvrirSession(r) {
   etat.appareilId = r.appareil_id;
   etat.statut = r.moi.statut ?? "en-ligne";
   D.retenirPseudo(r.moi.id, r.moi.pseudo);
+  D.noterProfil(r.moi);
   await chargerCommunautes();
+  chargerSocial().catch(() => {}); // pas bloquant : les demandes arriveront dès qu'elles sont lues
   D.notifier("moi");
 }
 
 export async function chargerMoi() {
   etat.moi = await cmd("moi");
+  D.noterProfil(etat.moi);
   etat.statut = etat.moi.statut;
   D.notifier("moi");
 }
@@ -213,10 +216,43 @@ export function signalerFrappe() {
 export async function modifierProfil(changements) {
   const moi = await api("PATCH", "/moi", changements);
   etat.moi = moi;
+  D.noterProfil(moi);
   etat.statut = moi.statut;
   D.notifier("moi");
   return moi;
 }
+
+/* ---------- Contacts, demandes, invitations à une communauté ---------- */
+export async function chargerContacts() {
+  D.definirContacts(await api("GET", "/contacts"));
+}
+export async function chargerInvitationsRecues() {
+  D.definirInvitationsRecues(await api("GET", "/invitations-recues"));
+}
+export async function chargerSocial() {
+  await Promise.all([chargerContacts(), chargerInvitationsRecues()]);
+}
+
+/** Cherche des personnes par pseudo. Avec `pasDans`, écarte celles qui sont déjà dans cette communauté. */
+export async function chercherPersonnes(q, pasDans = "") {
+  const p = new URLSearchParams({ q });
+  if (pasDans) p.set("pas_dans", pasDans);
+  return api("GET", `/personnes?${p}`);
+}
+export const demanderContact = (uid) => api("PUT", `/contacts/${seg(uid)}`, {}).then(chargerContacts);
+export const retirerContact = (uid) => api("DELETE", `/contacts/${seg(uid)}`).then(chargerContacts);
+
+export async function inviterPersonne(commId, uid) {
+  return api("POST", `/communautes/${seg(commId)}/inviter`, { utilisateur_id: uid });
+}
+export async function accepterInvitation(id) {
+  const d = await api("POST", `/invitations-recues/${seg(id)}/acceptation`, {});
+  D.definirDetail(d);
+  await chargerInvitationsRecues();
+  await choisirCommunaute(d.communaute.id);
+  return d;
+}
+export const refuserInvitation = (id) => api("DELETE", `/invitations-recues/${seg(id)}`).then(chargerInvitationsRecues);
 
 /* ---------- Flux en direct ---------- */
 // Après une coupure, on rattrape ce qu'on a manqué : messages des salons ouverts, liste des communautés.
@@ -232,6 +268,7 @@ export async function rattraper() {
       D.fusionnerRecents(salonId, nouveaux);
     }
     if (etat.commId) chargerMembres(etat.commId).catch(() => {});
+    await chargerSocial().catch(() => {});
   }, { silencieux: true });
 }
 

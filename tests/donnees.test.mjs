@@ -240,3 +240,74 @@ test("les règles d'une communauté et leur acceptation suivent les mises à jou
   assert.equal(c.regles_acceptees, true);
   assert.equal(c.salons.length, 2, "les salons ne sont pas perdus par la mise à jour");
 });
+
+/* ---------- Contacts, invitations, profils (photo, bannière, couleur) ---------- */
+const pers = (id, pseudo, extra = {}) => ({ id, pseudo, apropos: "", avatar: 0, banniere: 0, couleur: "", bot: false, presence: "hors-ligne", statut_texte: "", ...extra });
+
+test("un événement « profil_maj » met à jour la personne partout où elle apparaît", () => {
+  depart();
+  D.definirMembres("c1", [
+    { utilisateur: pers("u1", "alice"), roles: [], surnom: null, depuis: 1 },
+    { utilisateur: pers("u2", "bobby"), roles: [], surnom: null, depuis: 1 },
+  ]);
+  D.definirContacts({ contacts: [pers("u2", "bobby")], recues: [], envoyees: [] });
+  const profils = [];
+  const fin = D.abonner("profil", (u) => profils.push(u.id));
+  D.appliquerEvenement({ t: "profil_maj", d: pers("u2", "bobby", { avatar: 3, banniere: 2, couleur: "#3b73b9" }) });
+  assert.equal(etat.communautes[0].membres.get("u2").utilisateur.avatar, 3);
+  assert.equal(etat.communautes[0].membres.get("u2").utilisateur.banniere, 2);
+  assert.equal(etat.social.contacts[0].couleur, "#3b73b9");
+  assert.deepEqual(profils, ["u2"]);
+  // …et pour moi
+  D.appliquerEvenement({ t: "profil_maj", d: pers("u1", "alice", { avatar: 1 }) });
+  assert.equal(etat.moi.avatar, 1);
+  fin();
+});
+
+test("un profil sans identifiant ou un événement vide ne casse rien", () => {
+  depart();
+  D.appliquerProfil(null);
+  D.appliquerProfil({});
+  D.appliquerEvenement({ t: "profil_maj", d: null });
+  assert.equal(etat.moi.pseudo, "alice");
+});
+
+test("contacts : la liste est remplacée, et les demandes reçues se comptent", () => {
+  depart();
+  assert.equal(etat.social.charge, false);
+  D.definirContacts({ contacts: [pers("u2", "bobby")], recues: [pers("u3", "carol")], envoyees: [pers("u4", "dave")] });
+  assert.equal(etat.social.charge, true);
+  assert.deepEqual(etat.social.recues.map((u) => u.pseudo), ["carol"]);
+  assert.equal(D.pseudoDe("u4"), "dave", "les pseudos des demandes sont retenus pour les afficher");
+  D.definirContacts({ contacts: [], recues: [], envoyees: [] });
+  assert.equal(etat.social.recues.length, 0);
+});
+
+test("« contacts_maj » et « invitations_maj » demandent un rechargement sans rien supposer", () => {
+  depart();
+  const vus = [];
+  const f1 = D.abonner("contacts-a-recharger", () => vus.push("contacts"));
+  const f2 = D.abonner("invitations-a-recharger", () => vus.push("invitations"));
+  D.appliquerEvenement({ t: "contacts_maj" });
+  D.appliquerEvenement({ t: "invitations_maj" });
+  assert.deepEqual(vus, ["contacts", "invitations"]);
+  f1(); f2();
+});
+
+test("invitations reçues : remplacées à chaque lecture", () => {
+  depart();
+  D.definirInvitationsRecues([{ id: "i1", communaute_nom: "Atelier", nb_membres: 3, de: pers("u2", "bobby") }]);
+  assert.equal(etat.social.invitations.length, 1);
+  D.definirInvitationsRecues(null);
+  assert.equal(etat.social.invitations.length, 0);
+});
+
+test("droits : « tous les droits » couvre les nouveaux droits (fichiers, surnom, bots) et rien de plus", () => {
+  assert.equal(D.PERMS_TOUTES, (1 << 22) - 1);
+  for (const nom of ["JOINDRE_FICHIERS", "CHANGER_SURNOM", "GERER_BOTS"]) {
+    assert.ok(D.PERMS[nom] > 0 && (D.PERMS[nom] & D.PERMS_TOUTES) === D.PERMS[nom], nom);
+  }
+  const bits = Object.values(D.PERMS);
+  assert.equal(new Set(bits).size, bits.length, "aucun droit n'a le même bit qu'un autre");
+  assert.ok(bits.every((b) => (b & (b - 1)) === 0), "chaque droit est un seul bit");
+});

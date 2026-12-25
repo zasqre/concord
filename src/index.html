@@ -2,7 +2,7 @@
 <html lang="fr" data-theme="ivoire">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Concord</title>
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
   <link rel="stylesheet" href="css/base.css">
@@ -11,7 +11,9 @@
   <link rel="stylesheet" href="css/ecrans.css">
   <link rel="stylesheet" href="css/serveur.css">
   <link rel="stylesheet" href="css/donnees.css">
+  <link rel="stylesheet" href="css/social.css">
   <link rel="stylesheet" href="css/animations.css">
+  <link rel="stylesheet" href="css/telephone.css">
 </head>
 <body>
 
@@ -55,7 +57,7 @@
         </div>
 
         <label class="champ-etiquette" for="adresse">Adresse du serveur</label>
-        <input id="adresse" class="champ" type="text" placeholder="https://concord.exemple.fr" spellcheck="false" autocapitalize="off" autocorrect="off">
+        <input id="adresse" class="champ" type="text" inputmode="url" enterkeyhint="next" placeholder="https://concord.exemple.fr" spellcheck="false" autocapitalize="off" autocorrect="off">
         <p id="info-serveur" class="info-serveur" hidden></p>
 
         <label class="champ-etiquette" for="pseudo">Pseudo</label>
@@ -163,7 +165,10 @@
         <!-- Vue « messages privés » -->
         <div class="panneau-barre" id="panneau-mp" hidden>
           <div class="titre-section"><span>Messages privés</span></div>
-          <p class="doux petit-texte mp-aide">Pour écrire à quelqu'un, ouvre la liste des membres d'une communauté et clique sur son nom.</p>
+          <button type="button" class="bouton secondaire bouton-plein mp-nouvelle" id="bouton-nouvelle-conversation">
+            <span class="ico" data-icone="utilisateur_plus"></span><span>Nouvelle conversation</span>
+            <span class="pastille" id="pastille-demandes" hidden></span>
+          </button>
           <nav id="liste-mp" class="liste-salons" aria-label="Conversations privées"></nav>
         </div>
 
@@ -203,6 +208,9 @@
 
       <section class="principal">
         <header class="entete">
+          <button type="button" class="bouton-rond bouton-retour" id="bouton-retour" aria-label="Retour à la liste" title="Retour">
+            <span class="ico" data-icone="retour"></span>
+          </button>
           <div class="entete-titre">
             <h2><span class="hash" aria-hidden="true" id="entete-symbole">#</span><span id="titre-salon"></span></h2>
             <p id="sous-titre-salon" class="doux"></p>
@@ -349,11 +357,6 @@
             <button type="button" class="bouton secondaire petit" id="bouton-profil-reglages">Modifier mon profil</button>
           </div>
           <section class="bloc">
-            <h4>Serveur</h4>
-            <p class="doux">Tu es connecté à :</p>
-            <code id="compte-serveur" class="code">—</code>
-          </section>
-          <section class="bloc">
             <h4>Mot de passe</h4>
             <form id="form-mdp" class="grille-champs" autocomplete="off">
               <input id="mdp-ancien" class="champ" type="password" placeholder="Mot de passe actuel" autocomplete="current-password" aria-label="Mot de passe actuel">
@@ -409,6 +412,16 @@
             <div class="themes" id="themes" role="radiogroup" aria-label="Thème"></div>
           </section>
           <section class="bloc">
+            <h4>Couleur d'accent</h4>
+            <p class="doux">Les boutons, les liens et les petits repères. Les contrastes restent lisibles dans tous les thèmes.</p>
+            <div class="options-accent" id="choix-accent"></div>
+          </section>
+          <section class="bloc">
+            <h4>Taille du texte des messages</h4>
+            <div class="curseur"><input type="range" id="taille-messages" min="14" max="20" step="1" aria-label="Taille du texte des messages"><output id="taille-messages-valeur" for="taille-messages"></output></div>
+            <p class="doux apercu-taille" id="apercu-taille">Voilà à quoi ressembleront les messages.</p>
+          </section>
+          <section class="bloc">
             <h4>Affichage des messages</h4>
             <div class="themes" role="radiogroup" aria-label="Affichage des messages">
               <label class="affichage">
@@ -428,6 +441,13 @@
             </div>
           </section>
           <section class="bloc">
+            <h4>Heure</h4>
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Heure sur 12 heures</strong><span class="doux">3:07 PM au lieu de 15:07.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="option-heure12"><span class="piste-inter"></span></span>
+            </label>
+          </section>
+          <section class="bloc">
             <h4>Animations</h4>
             <label class="reglage">
               <span class="reglage-texte"><strong>Activer les animations</strong><span class="doux">Le logo, les messages qui arrivent, les fenêtres qui s'ouvrent.</span></span>
@@ -445,13 +465,33 @@
               <span class="interrupteur"><input type="checkbox" id="notif-bureau"><span class="piste-inter"></span></span>
             </label>
             <label class="reglage">
-              <span class="reglage-texte"><strong>Sons</strong><span class="doux">Un petit son à chaque nouveau message.</span></span>
+              <span class="reglage-texte"><strong>Sons</strong><span class="doux">Le réglage général : sans lui, Concord reste silencieux (sonnerie comprise).</span></span>
               <span class="interrupteur"><input type="checkbox" id="notif-sons"><span class="piste-inter"></span></span>
             </label>
             <label class="reglage">
               <span class="reglage-texte"><strong>Montrer le texte du message</strong><span class="doux">Désactivé, la bulle dit seulement « Nouveau message » : rien ne s'affiche à l'écran verrouillé ou pendant un partage d'écran.</span></span>
               <span class="interrupteur"><input type="checkbox" id="notif-apercu"><span class="piste-inter"></span></span>
             </label>
+          </section>
+          <section class="bloc" id="bloc-sons">
+            <h4>Quels sons ?</h4>
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Appels</strong><span class="doux">La sonnerie quand on t'appelle, le « tuut » quand tu appelles, et les sons de début et de fin d'appel.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="son-appels"><span class="piste-inter"></span></span>
+            </label>
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Salons vocaux</strong><span class="doux">Un son quand tu rejoins ou quittes un salon, et quand quelqu'un y entre ou en sort.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="son-vocal"><span class="piste-inter"></span></span>
+            </label>
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Messages</strong><span class="doux">Un petit son quand un message mérite de te prévenir.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="son-messages"><span class="piste-inter"></span></span>
+            </label>
+            <div class="reglage">
+              <span class="reglage-texte"><strong>Volume</strong></span>
+              <div class="curseur"><input type="range" id="son-volume" min="0" max="100" step="5" aria-label="Volume des sons"><output id="son-volume-valeur" for="son-volume"></output></div>
+            </div>
+            <div class="ligne"><button type="button" class="bouton petit secondaire" id="son-test-appel">Écouter la sonnerie</button><button type="button" class="bouton petit secondaire" id="son-test-vocal">Écouter le son du vocal</button><button type="button" class="bouton petit secondaire" id="son-test-message">Écouter le son des messages</button></div>
           </section>
           <section class="bloc">
             <h4>Me prévenir pour</h4>

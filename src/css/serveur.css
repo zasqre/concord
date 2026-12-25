@@ -167,6 +167,8 @@ html.mac .rail { padding-top: 46px; }
 @keyframes pt { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-3px); opacity: 1; } }
 .msg-systeme { align-self: center; margin: 14px 0 2px; padding: 4px 12px; border-radius: 12px; font-size: 13px; color: var(--texte-faible); background: var(--survol); text-align: center; }
 .mention { color: var(--accent-texte); font-weight: 700; background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 4px; padding: 0 3px; }
+/* Dans sa propre bulle (fond d'accent), une mention garde la couleur du texte de la bulle : sinon « accent sur accent » est illisible. */
+.msg.moi .bulle .mention { color: inherit; background: color-mix(in srgb, var(--sur-accent) 22%, transparent); text-decoration: underline; text-underline-offset: 2px; }
 .msg.mentionne .bulle { box-shadow: inset 3px 0 0 var(--accent); }
 .reaction .emoji-texte { font-size: 15px; line-height: 1; }
 

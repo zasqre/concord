@@ -1,7 +1,10 @@
 // La fenêtre des réglages : Mon compte, Apparence, Notifications, Audio et vidéo, Mises à jour.
 // Les réglages de l'appareil sont enregistrés dès qu'on les change (reglages.json) ; le compte, lui, vit sur le serveur.
 
-import { $, el, avatar, attendre, duree, toast } from "./outils.js";
+import { selecteurCouleur } from "./couleur.js";
+import { appliquerAccent } from "./themes.js";
+import { jouer } from "./sons.js";
+import { $, el, avatar, attendre, duree, toast, formats } from "./outils.js";
 import * as D from "./donnees.js";
 import * as A from "./actions.js";
 import { cmd, api, phrase } from "./reseau.js";
@@ -12,7 +15,11 @@ import { libelleProfil } from "./profil.js";
 import { demanderPermission } from "./notifications.js";
 import { demander, confirmer, ouvrirModale } from "./modale.js";
 import { remplirPeripheriques, quitterPagePeripheriques, initPeripheriques } from "./peripheriques.js";
+
+/** La partie « remplie » d'un curseur : on donne sa longueur au style (voir .curseur dans social.css). */
+const majPlage = (i) => i.style.setProperty("--p", `${((Number(i.value) - Number(i.min)) / (Number(i.max) - Number(i.min))) * 100}%`);
 import { remplirPageDonnees } from "./rgpd.js";
+import { estIos } from "./plateforme.js";
 
 const { etat } = D;
 const PAGES = ["compte", "donnees", "apparence", "notifications", "audio", "maj"];
@@ -26,11 +33,10 @@ const onglet = (nom) => $(`#onglet-${nom}`);
 async function remplirPage(nom) {
   if (nom !== "audio") quitterPagePeripheriques();
   if (nom === "compte") {
-    $("#compte-avatar").replaceChildren(avatar(etat.moi?.pseudo || "?", 64));
+    $("#compte-avatar").replaceChildren(avatar(etat.moi?.pseudo || "?", 64, etat.moi?.id));
     $("#compte-pseudo").textContent = etat.moi?.pseudo ?? "";
     $("#compte-statut").textContent = libelleProfil();
     $("#compte-point").dataset.statut = etat.moi?.statut ?? "en-ligne";
-    $("#compte-serveur").textContent = etat.adresse || "—";
     $("#dossier-donnees").textContent = await dossierDonnees();
     $("#mdp-etat").textContent = "";
     await remplirAppareils();
@@ -41,11 +47,23 @@ async function remplirPage(nom) {
     await remplirPeripheriques();
   } else if (nom === "apparence") {
     $("#option-animations").checked = prefs.animations;
+    $("#option-heure12").checked = prefs.heure12;
+    $("#taille-messages").value = String(prefs.tailleMessages);
+    majPlage($("#taille-messages"));
+    afficherTaille();
+    dessinerAccent();
     document.querySelectorAll('input[name="affichage"]').forEach((r) => (r.checked = r.value === (prefs.compact ? "compact" : "confortable")));
   } else if (nom === "notifications") {
     const n = prefs.notifs;
     $("#notif-bureau").checked = n.bureau;
     $("#notif-sons").checked = n.sons;
+    $("#son-appels").checked = prefs.sons.appels;
+    $("#son-vocal").checked = prefs.sons.vocal;
+    $("#son-messages").checked = prefs.sons.messages;
+    $("#son-volume").value = String(prefs.sons.volume);
+    majPlage($("#son-volume"));
+    $("#son-volume-valeur").textContent = `${prefs.sons.volume} %`;
+    $("#bloc-sons").classList.toggle("inactif", !n.sons);
     $("#notif-apercu").checked = n.apercu;
     document.querySelectorAll('input[name="prevenir"]').forEach((r) => (r.checked = r.value === n.prevenir));
     $("#notif-nuit").checked = n.nuit;
@@ -116,6 +134,18 @@ async function remplirAppareils() {
   }));
 }
 
+const afficherTaille = () => {
+  $("#taille-messages-valeur").textContent = `${prefs.tailleMessages} px`;
+  $("#apercu-taille").style.fontSize = `${prefs.tailleMessages}px`;
+};
+let paletteAccent = null;
+function dessinerAccent() {
+  paletteAccent = selecteurCouleur({
+    valeur: prefs.accent, vide: "Celle du thème", etiquette: "Couleur d'accent",
+    surChangement: (c) => { prefs.accent = c; appliquerAccent(c); enregistrerPrefs(); },
+  });
+  $("#choix-accent").replaceChildren(paletteAccent);
+}
 const marquerNuit = () => $("#nuit-heures").classList.toggle("inactif", !prefs.notifs.nuit);
 
 // La ligne « Dernière vérification » et le bouton « Voir la mise à jour ».
@@ -133,7 +163,7 @@ async function rechercherMiseAJour() {
   const etatTexte = $("#etat-maj");
   etatTexte.textContent = "Recherche…";
   const r = await verifier();
-  if (r.etat === "indisponible") etatTexte.textContent = "Disponible seulement dans l'application installée.";
+  if (r.etat === "indisponible") etatTexte.textContent = estIos ? "Sur iPhone, les nouvelles versions s'installent avec Xcode (ou TestFlight)." : "Disponible seulement dans l'application installée.";
   else if (r.etat === "a-jour") etatTexte.textContent = "Tu as la dernière version ✓";
   else if (r.etat === "disponible") etatTexte.textContent = `La version ${r.version} est disponible !`;
   else etatTexte.textContent = `Impossible de vérifier : ${r.message}`;
@@ -234,6 +264,15 @@ export function initParametres(fonctions) {
     enregistrerPrefs();
   });
 
+  $("#option-heure12").addEventListener("change", (e) => { prefs.heure12 = e.target.checked; formats.heure12 = prefs.heure12; enregistrerPrefs(); D.notifier("salon"); });
+  document.querySelectorAll(".curseur input[type=range]").forEach((i) => i.addEventListener("input", () => majPlage(i)));
+  $("#taille-messages").addEventListener("input", (e) => {
+    prefs.tailleMessages = Number(e.target.value);
+    crochets.appliquerTailleMessages?.(prefs.tailleMessages);
+    afficherTaille();
+  });
+  $("#taille-messages").addEventListener("change", () => enregistrerPrefs());
+
   // Notifications
   $("#notif-bureau").addEventListener("change", (e) => {
     prefs.notifs.bureau = e.target.checked;
@@ -241,7 +280,18 @@ export function initParametres(fonctions) {
     if (e.target.checked) demanderPermission(); // la fenêtre du système (Mac, Windows) s'ouvre ici, pas au hasard plus tard
   });
   $("#notif-apercu").addEventListener("change", (e) => { prefs.notifs.apercu = e.target.checked; enregistrerPrefs(); });
-  $("#notif-sons").addEventListener("change", (e) => { prefs.notifs.sons = e.target.checked; enregistrerPrefs(); });
+  $("#notif-sons").addEventListener("change", (e) => { prefs.notifs.sons = e.target.checked; $("#bloc-sons").classList.toggle("inactif", !e.target.checked); enregistrerPrefs(); });
+  for (const [id, cle] of [["#son-appels", "appels"], ["#son-vocal", "vocal"], ["#son-messages", "messages"]]) {
+    $(id).addEventListener("change", (e) => { prefs.sons[cle] = e.target.checked; enregistrerPrefs(); });
+  }
+  $("#son-volume").addEventListener("input", (e) => {
+    prefs.sons.volume = Number(e.target.value);
+    $("#son-volume-valeur").textContent = `${prefs.sons.volume} %`;
+  });
+  $("#son-volume").addEventListener("change", () => { enregistrerPrefs(); jouer("message", { forcer: true }); });
+  $("#son-test-appel").addEventListener("click", () => jouer("entrant", { forcer: true }));
+  $("#son-test-vocal").addEventListener("click", () => { jouer("rejoindre", { forcer: true }); setTimeout(() => jouer("quitter", { forcer: true }), 700); });
+  $("#son-test-message").addEventListener("click", () => jouer("message", { forcer: true }));
   document.querySelectorAll('input[name="prevenir"]').forEach((r) =>
     r.addEventListener("change", () => { if (r.checked) { prefs.notifs.prevenir = r.value; enregistrerPrefs(); } })
   );

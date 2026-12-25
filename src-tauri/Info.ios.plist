@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Réglages propres à l'iPhone. Tauri fusionne ce fichier avec Info.plist (micro et caméra, déjà expliqués là-bas)
+  quand tu construis l'app pour iOS.
+-->
+<plist version="1.0">
+<dict>
+  <!-- Les fichiers que tu enregistres depuis Concord (pièces jointes reçues, export de tes données)
+       vont dans « Documents » et apparaissent dans l'app Fichiers : Sur mon iPhone > Concord. -->
+  <key>UIFileSharingEnabled</key>
+  <true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
+
+  <!-- Quand ton serveur Concord est chez toi (Mac, Raspberry Pi), l'iPhone demande l'autorisation
+       d'accéder au réseau local : voici ce qui est affiché. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Concord se connecte à ton serveur de messagerie quand il est sur ton réseau local.</string>
+
+  <!-- Concord chiffre les messages privés de bout en bout : on le déclare à Apple (utile le jour d'un TestFlight). -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <true/>
+</dict>
+</plist>

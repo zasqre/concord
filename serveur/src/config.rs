@@ -42,6 +42,11 @@ pub struct Limites {
     pub mp: (u32, u64),
     pub signal: (u32, u64),
     pub frappe: (u32, u64),
+    /// Recherche de personnes, demandes de contact, invitations envoyées, envois d'images de profil.
+    pub recherche: (u32, u64),
+    pub demandes_contact: (u32, u64),
+    pub invitations_envoyees: (u32, u64),
+    pub images_profil: (u32, u64),
     pub communautes_par_proprietaire: u32,
     pub communautes_par_membre: u32,
     pub salons_par_communaute: u32,
@@ -72,6 +77,10 @@ impl Default for Limites {
             mp: (60, 10),
             signal: (400, 10),
             frappe: (10, 10),
+            recherche: (30, 60),
+            demandes_contact: (20, 3600),
+            invitations_envoyees: (40, 3600),
+            images_profil: (20, 600),
             communautes_par_proprietaire: 10,
             communautes_par_membre: 100,
             salons_par_communaute: 100,
@@ -112,6 +121,9 @@ pub struct Config {
     pub conservation_mp_jours: i64,
     /// Taille maximale d'un fichier (octets).
     pub fichier_max_octets: u64,
+    /// Communauté officielle où toute nouvelle personne est accueillie (voir `officielle.rs`).
+    pub officielle_active: bool,
+    pub officielle_nom: String,
 }
 
 impl Config {
@@ -162,7 +174,18 @@ impl Config {
                 .unwrap_or(defaut)
                 .clamp(min, max))
         };
+        let officielle_active = match get("CONCORD_COMMUNAUTE_OFFICIELLE").as_deref() {
+            None | Some("oui") => true,
+            Some("non") => false,
+            Some(autre) => return Err(format!("CONCORD_COMMUNAUTE_OFFICIELLE : « {autre} » inconnu (oui ou non)")),
+        };
+        let officielle_nom = {
+            let n = texte("CONCORD_COMMUNAUTE_NOM", concord_protocole::limites::NOM_MAX)?;
+            if n.is_empty() { "Communauté Concord".to_string() } else { n }
+        };
         Ok(Config {
+            officielle_active,
+            officielle_nom,
             responsable: texte("CONCORD_RESPONSABLE", 120)?,
             contact: texte("CONCORD_CONTACT", 200)?,
             conservation_journal_jours: nombre("CONCORD_CONSERVATION_JOURNAL_JOURS", 365, 30, 1095)?,
@@ -202,6 +225,10 @@ impl Config {
             signal: (10_000, 10),
             frappe: (10_000, 10),
             invitations_rejoindre: (10_000, 3600),
+            recherche: (10_000, 60),
+            demandes_contact: (10_000, 3600),
+            invitations_envoyees: (10_000, 3600),
+            images_profil: (10_000, 600),
             ..Limites::default()
         };
         Config {
@@ -224,6 +251,10 @@ impl Config {
             conservation_journal_jours: 365,
             conservation_mp_jours: 90,
             fichier_max_octets: 1024 * 1024,
+            // Désactivée par défaut dans les tests (elle ajoute une communauté à chaque compte) ; les tests qui la
+            // concernent l'allument explicitement.
+            officielle_active: false,
+            officielle_nom: "Communauté Concord".into(),
         }
     }
 }

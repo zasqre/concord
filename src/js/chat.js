@@ -169,12 +169,14 @@ function pastilleFil(m) {
   const n = m.nb_reponses_fil ?? 0;
   if (n === 0) return null;
   const fil = etat.fils.get(m.id);
-  const auteurs = fil ? [...new Set(fil.map((r) => r.auteur_pseudo))].slice(0, 3) : [];
+  const vus = new Map();
+  for (const r of fil ?? []) if (!vus.has(r.auteur_pseudo)) vus.set(r.auteur_pseudo, r.auteur_id);
+  const auteurs = [...vus].slice(0, 3);
   return el("button", {
     type: "button", classe: "fil-pastille", "aria-label": `${n} réponse${n > 1 ? "s" : ""} dans le fil : ouvrir`,
     onClick: () => crochets.ouvrirFil(m.id),
   },
-    auteurs.length ? el("span", { classe: "mini-avatars" }, ...auteurs.map((a) => avatar(a, 22))) : null,
+    auteurs.length ? el("span", { classe: "mini-avatars" }, ...auteurs.map(([nom, id]) => avatar(nom, 22, id))) : null,
     el("strong", { texte: `${n} réponse${n > 1 ? "s" : ""}` }),
     fil?.length ? el("span", { classe: "doux", texte: `Dernière à ${heureDe(fil[fil.length - 1].cree_le)}` }) : null
   );
@@ -249,7 +251,7 @@ function construireMessage(m, i, liste, premierAnime, mode) {
 
   const ligne = el("article", { classe, "data-id": m.id, vars: { "--i": Math.max(0, i - premierAnime) } });
   if (moi) ligne.append(actions, colonne);
-  else ligne.append(el("div", { classe: "msg-avatar" }, !suite ? avatar(m.auteur_pseudo, 40) : null), colonne, actions);
+  else ligne.append(el("div", { classe: "msg-avatar" }, !suite ? avatar(m.auteur_pseudo, 40, m.auteur_id) : null), colonne, actions);
   return ligne;
 }
 

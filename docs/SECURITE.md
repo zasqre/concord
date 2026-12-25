@@ -92,6 +92,17 @@ C'est le choix annoncé : confidentialité maximale pour les MP, modération pos
 * **Pas d'antivirus.** Concord ne regarde pas ce que contient un fichier non‑image. Un fichier téléchargé est enregistré dans « Téléchargements » sans jamais l'ouvrir ni l'exécuter, sous un nom qui n'écrase rien.
 * Limite connue : le **nom** du fichier est stocké en clair dans la base.
 
+## 6 bis. Contacts, invitations, images de profil, bots et communauté officielle
+
+* **Trouver quelqu'un.** Une personne qu'on ne connaît pas ne se trouve que par son pseudo **exact** (3 lettres au moins) ; on ne voit alors que son pseudo, jamais sa photo ni son « à propos ». Les listes vides ne révèlent que les gens qu'on connaît déjà (contacts, communautés en commun), 200 au plus. Recherches limitées en fréquence.
+* **Qui peut écrire à qui.** Messages privés et appels demandent d'être **contacts** (demande acceptée) ou de partager une communauté **non officielle**. Être tous dans la communauté officielle ne suffit pas : sinon, n'importe quelle personne inscrite pourrait écrire à toutes les autres. Contrôle fait **côté serveur** (tests `api_social`, `api_officielle`).
+* **Bloquer** : la personne bloquée ne peut plus trouver, inviter ni contacter celle qui l'a bloquée, et reçoit « introuvable » (on ne révèle pas le blocage).
+* **Invitations adressées** : la personne choisit d'accepter ou de refuser ; une invitation non traitée disparaît au bout de 30 jours ; il faut le droit « Créer des invitations » pour en envoyer. Pas d'invitations dans la communauté officielle (elle accueille tout le monde d'office).
+* **Images de profil, bannières, icônes** : même prudence que les fichiers (§6) en plus strict : type reconnu d'après les premiers octets (PNG, JPEG, GIF, WebP seulement, **jamais SVG**), dimensions lues dans l'en‑tête et plafonnées, 1 Mio (photo, icône) ou 2 Mio (bannière) au plus, chiffrées dans la base. L'application les recadre, les réduit et retire leurs métadonnées avant l'envoi. On ne voit l'image de quelqu'un que si on peut voir son profil. Un GIF animé devient une image fixe.
+* **Bots** : comptes sans mot de passe, rattachés à **une** communauté, qui passent par les mêmes routes que les personnes (donc soumis aux rôles et aux droits de salon). Ils ne peuvent ni écrire en privé, ni appeler, ni entrer dans un salon vocal, ni participer aux contacts et invitations. Leur jeton est montré **une seule fois**, stocké **haché** côté serveur, et n'expire pas : se révoque en le renouvelant ou en supprimant le bot (la connexion en direct est coupée aussitôt). Voir [BOTS.md](BOTS.md).
+* **Communauté officielle** : on peut la quitter, on ne peut pas la supprimer ; `CONCORD_COMMUNAUTE_OFFICIELLE=non` la désactive. Le rôle « Concordien » donné à l'arrivée n'a que les droits de base.
+* **Tout ce qui précède est dans l'export et l'effacement RGPD** (politique v2) : photo, bannière, contacts, demandes, invitations, bots créés.
+
 ## 7. Récupération de compte (code de secours)
 
 * À l'inscription, l'application montre **une seule fois** un code de 24 caractères (100 bits d'aléa) et oblige à cocher « je l'ai noté » avant de continuer. Le serveur n'en garde qu'une **empreinte** SHA‑256 (un code aussi aléatoire ne peut pas être deviné hors ligne).
@@ -143,6 +154,10 @@ C'est le choix annoncé : confidentialité maximale pour les MP, modération pos
 12. **Noms de fichiers et détails de signalement** : stockés en clair dans la base (§1, §6).
 13. **Pas d'antivirus ni de détection de contenu** sur les fichiers (§6).
 14. **Windows** : même niveau de protection (Argon2id, chiffrement, Gestionnaire d'identifiants pour la clé locale), mais les droits de fichiers `0600/0700` n'existent pas : les dossiers héritent des droits du profil Windows de la personne. Version non testée sur une vraie machine Windows.
+
+15. **Le jeton d'un bot n'expire pas** : c'est voulu (il tourne sans personne devant), mais s'il fuit, il vaut un mot de passe jusqu'à ce qu'on le renouvelle. À mettre dans une variable d'environnement, jamais dans un dépôt.
+16. **Retrouver une personne par son pseudo exact** est possible pour tout le monde (c'est ce qui permet d'ajouter un ami). On limite le débit, on ne montre que le pseudo, et on peut bloquer ; on ne peut pas l'empêcher tout à fait sans empêcher d'ajouter des amis.
+17. **Une photo ou une bannière** est visible par toutes les personnes qui peuvent voir le profil, y compris les membres de la communauté officielle : à dire aux gens (la politique de confidentialité le dit).
 
 ## 11. Dépendances
 

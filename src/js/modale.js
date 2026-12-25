@@ -3,6 +3,7 @@
 
 import { $, el, attendre, duree } from "./outils.js";
 import { iconeEl } from "./icones.js";
+import { listeOuverte } from "./selecteur.js";
 
 const pile = []; // les fenêtres ouvertes, la plus « devant » en dernier
 
@@ -54,7 +55,11 @@ export function ouvrirModale({ titre, large = false, classe = "", contenu, surFe
   racine.dataset.verrouillee = verrou ? "oui" : "non";
   contenu?.(corps, api);
   const premier = fenetre.querySelector("input:not([type=hidden]), select, textarea, button.bouton:not(.secondaire)");
-  setTimeout(() => (premier ?? fermerBouton).focus({ preventScroll: true }), 30);
+  setTimeout(() => {
+    // Une liste déroulante : on met le focus sur son bouton, pas sur le <select> caché derrière.
+    const cible = premier?.matches?.("select") ? premier.parentElement?.querySelector(".sel-bouton") ?? premier : premier;
+    (cible ?? fermerBouton).focus({ preventScroll: true });
+  }, 30);
   return api;
 }
 
@@ -64,7 +69,7 @@ export function fermerToutesModales() {
 
 // Échap ferme la fenêtre du dessus (avant tout le reste).
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || pile.length === 0) return;
+  if (e.key !== "Escape" || pile.length === 0 || listeOuverte()) return; // une liste déroulante ouverte passe avant
   e.stopPropagation();
   e.preventDefault();
   pile[pile.length - 1].fermer();
@@ -74,7 +79,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Tab" || pile.length === 0) return;
   const f = pile[pile.length - 1].fenetre;
-  const liste = [...f.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])")]
+  const liste = [...f.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled):not(.sel-source), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])")]
     .filter((n) => n.offsetParent !== null);
   if (liste.length === 0) return;
   const premier = liste[0], dernier = liste[liste.length - 1];

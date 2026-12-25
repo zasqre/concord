@@ -6,6 +6,7 @@
 import { etat, abonner, nomAffiche, trouverSalon, communauteDuSalon } from "./donnees.js";
 import { prefs } from "./reglages.js";
 import { fautIlPrevenir, texteBulle } from "./regles-notif.js";
+import { jouer } from "./sons.js";
 
 const plugin = () => window.__TAURI__?.notification ?? null;
 const DELAI_REGROUPER_MS = 700;
@@ -53,7 +54,10 @@ function programmer(cle, info) {
 
 function prevenir(type, mention, cle, info) {
   const ok = fautIlPrevenir({ type, mention, fenetreActive: fenetreActive(), statut: etat.moi?.statut, notifs: prefs.notifs });
-  if (ok) programmer(cle, { type, mention, ...info });
+  if (!ok) return;
+  programmer(cle, { type, mention, ...info });
+  if (type !== "appel") jouer("message"); // l'appel a sa propre sonnerie
+
 }
 
 export function viderNotifications() {

@@ -111,6 +111,7 @@ pub async fn envoyer(
         let a = permissions::acces_salon(tx, &salon, &auth.id)?;
         salon_texte(&a)?;
         permissions::exiger_droit_salon(&a, ENVOYER_MESSAGES)?;
+        permissions::exiger_droit_salon(&a, JOINDRE_FICHIERS)?;
         hors_sourdine(&a)?;
         permissions::exiger_regles_acceptees(tx, &a.communaute_id, &auth.id)?;
         Ok(())

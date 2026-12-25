@@ -16,6 +16,8 @@ import { cmd, api, phrase } from "./reseau.js";
 import { crochets } from "./chat.js";
 import { prefs } from "./reglages.js";
 import { confirmer } from "./modale.js";
+import { contexteAudio, sonnerie, arreterSonnerie, jouer } from "./sons.js";
+import { montrer as montrerPanneau } from "./telephone.js";
 import { contraintesMicro, contraintesCamera, erreurMedia, medias } from "./peripheriques.js";
 
 const { etat, PERMS } = D;
@@ -25,8 +27,6 @@ const DELAI_CONNEXION_MS = 25000; // au-delà, une connexion encore « en cours 
 
 /** @type {null | object} L'appel en cours (le même objet est dans etat.appel, pour salons.js). */
 let appel = null;
-let ctxAudio = null;
-let sonnerieArret = null;
 let minuteurParole = 0;
 let minuteurReseau = 0;
 
@@ -36,36 +36,6 @@ export const enAppel = () => appel !== null;
    Petits outils
    ========================================================= */
 const nom = (uid) => (uid === etat.moi?.id ? "Toi" : D.nomAffiche(uid, D.pseudoDe(uid)));
-
-function contexteAudio() {
-  ctxAudio ??= new (window.AudioContext || window.webkitAudioContext)();
-  if (ctxAudio.state === "suspended") ctxAudio.resume().catch(() => {});
-  return ctxAudio;
-}
-
-/** Une petite sonnerie (deux notes qui se répètent), tant qu'on ne l'arrête pas. */
-function sonner() {
-  arreterSonnerie();
-  if (!prefs.notifs.sons || etat.moi?.statut === "ne-pas-deranger") return;
-  let ctx;
-  try { ctx = contexteAudio(); } catch { return; }
-  const jouer = () => {
-    const t = ctx.currentTime;
-    [[0, 659], [0.22, 880]].forEach(([dec, f]) => {
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = "sine"; o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t + dec);
-      g.gain.exponentialRampToValueAtTime(0.12, t + dec + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dec + 0.3);
-      o.connect(g).connect(ctx.destination);
-      o.start(t + dec); o.stop(t + dec + 0.32);
-    });
-  };
-  jouer();
-  const id = setInterval(jouer, 2200);
-  sonnerieArret = () => clearInterval(id);
-}
-function arreterSonnerie() { sonnerieArret?.(); sonnerieArret = null; }
 
 async function serveursIce() {
   try {
@@ -439,7 +409,7 @@ function majTuile(uid) {
   t.video.play?.().catch(() => {});
   if (!t.avatar || t.pseudo !== pseudo) {
     t.avatar?.remove();
-    t.avatar = avatar(pseudo, 0);
+    t.avatar = avatar(pseudo, 0, uid);
     t.racine.prepend(t.avatar);
     t.pseudo = pseudo;
   }
@@ -517,7 +487,7 @@ function dessinerAppel() {
       el("div", {}, el("h2", { texte: titre }), el("p", { classe: "doux", texte: sous })),
       el("button", { type: "button", classe: "bouton-rond", id: "appel-reduire", title: "Revenir aux messages", "aria-label": "Revenir aux messages", onClick: masquerAppel }, iconeEl("reduire"))),
     el("div", { classe: "appel-grille" },
-      attente ? el("div", { classe: "appel-attente" }, avatar(nom(appel.avec) === "Toi" ? "?" : D.pseudoDe(appel.avec), 0), el("strong", { texte: D.nomAffiche(appel.avec, D.pseudoDe(appel.avec)) }), el("span", { classe: "doux", texte: "Ça sonne…" })) : null),
+      attente ? el("div", { classe: "appel-attente" }, avatar(nom(appel.avec) === "Toi" ? "?" : D.pseudoDe(appel.avec), 0, appel.avec), el("strong", { texte: D.nomAffiche(appel.avec, D.pseudoDe(appel.avec)) }), el("span", { classe: "doux", texte: "Ça sonne…" })) : null),
     el("div", { classe: "appel-controles" },
       bouton("appel-micro", "micro", basculerMicro),
       bouton("appel-casque", "casque", basculerSourd),
@@ -535,6 +505,7 @@ export function afficherAppel() {
   if (!appel) return;
   dessinerAppel();
   $("#appel").hidden = false;
+  montrerPanneau("conversation"); // téléphone : l'appel s'affiche dans le panneau de droite
 }
 
 function masquerAppel() {
@@ -560,6 +531,7 @@ function nettoyer({ prevenir = true, message = "" } = {}) {
   if (!appel) return;
   const a = appel;
   arreterSonnerie();
+  jouer(a.genre === "salon" ? "quitter" : "fin");
   clearInterval(minuteurParole);
   clearTimeout(minuteurReseau);
   if (prevenir) {
@@ -620,7 +592,7 @@ export async function appeler(uid, avecVideo = false) {
   if (appel !== mon) { arreterFlux(mon.micro); return; }
   try { await cmd("ws", { t: "appel_inviter", d: { a: uid } }); } catch (e) { terminer(phrase(e)); return; }
   if (avecVideo) basculerCamera();
-  sonner();
+  sonnerie("sortant"); // le « tuut… tuut » de l'appel qui sonne chez l'autre
 }
 
 let entrant = null; // { appel_id, de, de_pseudo }
@@ -629,11 +601,11 @@ function montrerEntrant(d) {
   entrant = d;
   zone.hidden = false;
   zone.replaceChildren(
-    el("div", { classe: "haut" }, avatar(d.de_pseudo, 0), el("div", { classe: "qui" }, el("strong", { texte: d.de_pseudo }), el("span", { classe: "doux", texte: "t'appelle…" }))),
+    el("div", { classe: "haut" }, avatar(d.de_pseudo, 0, d.de), el("div", { classe: "qui" }, el("strong", { texte: d.de_pseudo }), el("span", { classe: "doux", texte: "t'appelle…" }))),
     el("div", { classe: "boutons" },
       el("button", { type: "button", classe: "bouton secondaire danger", id: "refuser-appel", texte: "Refuser", onClick: () => repondre(false) }),
       el("button", { type: "button", classe: "bouton", id: "accepter-appel", texte: "Répondre", onClick: () => repondre(true) })));
-  sonner();
+  sonnerie("entrant");
   setTimeout(() => $("#accepter-appel")?.focus({ preventScroll: true }), 50);
 }
 
@@ -679,10 +651,18 @@ function surVoix(salonId) {
     if (appel.dansListe) nettoyer({ prevenir: false, message: "Tu as été déconnecté du salon vocal." });
     return;
   }
-  if (!appel.dansListe) { appel.dansListe = true; appel.etat = "en-cours"; appel.enCours = true; }
+  const presents = new Set(liste.map((p) => p.utilisateur_id));
+  if (!appel.dansListe) {
+    appel.dansListe = true; appel.etat = "en-cours"; appel.enCours = true;
+    jouer("rejoindre");
+  } else if (appel.presents) {
+    // Quelqu'un arrive ou part pendant que j'y suis : un petit son discret.
+    for (const uid of presents) if (!appel.presents.has(uid)) jouer("arrivee");
+    for (const uid of appel.presents) if (!presents.has(uid)) jouer("depart");
+  }
+  appel.presents = presents;
   appel.mueteForce = Boolean(moi.muet_force);
   miseAJourMicro();
-  const presents = new Set(liste.map((p) => p.utilisateur_id));
   for (const uid of [...appel.pairs.keys()]) if (!presents.has(uid)) fermerPair(uid);
   for (const p of liste) if (p.utilisateur_id !== etat.moi.id && !appel.pairs.has(p.utilisateur_id)) creerPair(p.utilisateur_id);
   majGrille();
@@ -697,6 +677,7 @@ function surEtatAppel({ appel_id, etat: s, avec }) {
     if (s === "en_cours") {
       a.appelId = appel_id; a.etat = "en-cours"; a.enCours = true;
       arreterSonnerie();
+      jouer("connecte");
       if (!a.pairs.has(avec)) creerPair(avec);
       dessinerAppel();
       diffuserEtat();

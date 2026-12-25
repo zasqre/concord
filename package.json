@@ -5,7 +5,12 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build --config src-tauri/tauri.local.json"
+    "build": "tauri build --config src-tauri/tauri.local.json",
+    "serveur": "./serveur.sh",
+    "partager": "./partager.sh",
+    "iphone": "bash iphone.sh",
+    "publier": "./publier.sh",
+    "tester": "node --test tests/*.test.mjs && cargo test --manifest-path coeur/Cargo.toml && cargo test --manifest-path serveur/Cargo.toml"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

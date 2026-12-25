@@ -259,8 +259,86 @@ CREATE INDEX fichiers_message ON fichiers(message_id);
 CREATE INDEX fichiers_auteur ON fichiers(auteur_id);
 "#;
 
+/// Version 3 : photos de profil et bannières, contacts, invitations à une personne précise, bots,
+/// communauté officielle, description et rôle d'arrivée.
+const SCHEMA_V3: &str = r#"
+ALTER TABLE utilisateurs ADD COLUMN est_bot          INTEGER NOT NULL DEFAULT 0;
+-- Versions des images : positive = l'image existe, négative = retirée (on garde le compteur pour que
+-- deux images successives n'aient jamais la même version, donc jamais la même entrée de cache).
+ALTER TABLE utilisateurs ADD COLUMN avatar_version   INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE utilisateurs ADD COLUMN banniere_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE utilisateurs ADD COLUMN couleur          TEXT    NOT NULL DEFAULT '';
+
+ALTER TABLE communautes ADD COLUMN officielle      INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE communautes ADD COLUMN description     TEXT    NOT NULL DEFAULT '';
+ALTER TABLE communautes ADD COLUMN icone_version   INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE communautes ADD COLUMN role_arrivee_id TEXT REFERENCES roles(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX communaute_officielle_unique ON communautes(officielle) WHERE officielle = 1;
+
+-- Les images de profil et d'icône : chiffrées avec la clé du serveur, comme les fichiers.
+CREATE TABLE images (
+    id              TEXT PRIMARY KEY,
+    utilisateur_id  TEXT REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    communaute_id   TEXT REFERENCES communautes(id) ON DELETE CASCADE,
+    genre           TEXT NOT NULL CHECK (genre IN ('avatar','banniere','icone')),
+    mime            TEXT NOT NULL,
+    taille          INTEGER NOT NULL,
+    nonce           BLOB NOT NULL,
+    chiffre         BLOB NOT NULL,
+    version         INTEGER NOT NULL,
+    cree_le         INTEGER NOT NULL,
+    CHECK ((utilisateur_id IS NULL) <> (communaute_id IS NULL))
+);
+CREATE UNIQUE INDEX images_utilisateur ON images(utilisateur_id, genre) WHERE utilisateur_id IS NOT NULL;
+CREATE UNIQUE INDEX images_communaute  ON images(communaute_id, genre)  WHERE communaute_id  IS NOT NULL;
+
+-- Les bots sont des comptes automatiques rattachés à UNE communauté. Un bot est une ligne de
+-- `utilisateurs` (est_bot = 1, sans mot de passe utilisable) : toutes les règles de droits s'y appliquent.
+CREATE TABLE bots (
+    utilisateur_id  TEXT PRIMARY KEY REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    communaute_id   TEXT NOT NULL REFERENCES communautes(id) ON DELETE CASCADE,
+    cree_par        TEXT REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    description     TEXT NOT NULL DEFAULT '',
+    cree_le         INTEGER NOT NULL
+);
+CREATE INDEX bots_communaute ON bots(communaute_id);
+
+-- Contacts : une ligne par paire (a_id < b_id). Il faut qu'une demande soit acceptée pour devenir contacts.
+CREATE TABLE contacts (
+    a_id     TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    b_id     TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    cree_le  INTEGER NOT NULL,
+    PRIMARY KEY (a_id, b_id),
+    CHECK (a_id < b_id)
+);
+CREATE INDEX contacts_b ON contacts(b_id);
+
+CREATE TABLE demandes_contact (
+    de_id    TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    a_id     TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    cree_le  INTEGER NOT NULL,
+    PRIMARY KEY (de_id, a_id),
+    CHECK (de_id <> a_id)
+);
+CREATE INDEX demandes_contact_a ON demandes_contact(a_id);
+
+-- Invitations à une communauté adressées à une personne précise.
+CREATE TABLE invitations_directes (
+    id             TEXT PRIMARY KEY,
+    communaute_id  TEXT NOT NULL REFERENCES communautes(id) ON DELETE CASCADE,
+    de_id          TEXT REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    a_id           TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    cree_le        INTEGER NOT NULL,
+    UNIQUE (communaute_id, a_id)
+);
+CREATE INDEX invitations_directes_a ON invitations_directes(a_id);
+
+-- Les deux nouveaux droits (joindre des fichiers, changer son surnom) sont donnés aux rôles « tout le monde » existants.
+UPDATE roles SET permissions = permissions | (1 << 19) | (1 << 20) WHERE defaut = 1;
+"#;
+
 /// Version actuelle du schéma.
-const VERSION_SCHEMA: i64 = 2;
+const VERSION_SCHEMA: i64 = 3;
 
 impl Db {
     /// Ouvre (ou crée) la base. `chemin` = `None` pour une base en mémoire (tests).
@@ -315,6 +393,10 @@ impl Db {
         if version < 2 {
             c.execute_batch(&format!("BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"))
                 .map_err(|e| format!("mise à jour de la base (v2) : {e}"))?;
+        }
+        if version < 3 {
+            c.execute_batch(&format!("BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"))
+                .map_err(|e| format!("mise à jour de la base (v3) : {e}"))?;
         }
         Ok(())
     }
@@ -444,6 +526,46 @@ mod tests {
             c.execute_batch("PRAGMA user_version = 99;").unwrap();
         }
         assert!(Db::ouvrir(Some(&f)).is_err());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn une_base_de_version_2_passe_en_version_3_et_donne_les_nouveaux_droits() {
+        let d = std::env::temp_dir().join(format!("concord-test-mig3-{}", crate::util::nouvel_id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("v2.db");
+        {
+            let c = Connection::open(&f).unwrap();
+            c.execute_batch(&format!("BEGIN; {SCHEMA_V1} PRAGMA user_version = 1; COMMIT; BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;")).unwrap();
+            c.execute("INSERT INTO utilisateurs (id, pseudo, pseudo_min, mdp_hash, cree_le) VALUES ('u1','Alice','alice','h',1)", []).unwrap();
+            c.execute("INSERT INTO communautes (id, nom, proprietaire_id, cree_le) VALUES ('c1','Maison','u1',1)", []).unwrap();
+            // Un rôle « tout le monde » avec les anciens droits, et un rôle ordinaire qu'il ne faut pas toucher.
+            c.execute("INSERT INTO roles (id, communaute_id, nom, couleur, position, permissions, defaut) VALUES ('r0','c1','tout le monde','',0,7,1)", []).unwrap();
+            c.execute("INSERT INTO roles (id, communaute_id, nom, couleur, position, permissions, defaut) VALUES ('r1','c1','Modo','',1,7,0)", []).unwrap();
+        }
+        let db = Db::ouvrir(Some(&f)).unwrap();
+        db.avec(|c| {
+            let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(v, 3);
+            let nouveaux = (1i64 << 19) | (1i64 << 20);
+            let defaut: i64 = c.query_row("SELECT permissions FROM roles WHERE id = 'r0'", [], |r| r.get(0)).unwrap();
+            let autre: i64 = c.query_row("SELECT permissions FROM roles WHERE id = 'r1'", [], |r| r.get(0)).unwrap();
+            assert_eq!(defaut, 7 | nouveaux);
+            assert_eq!(autre, 7);
+            let (bot, av, off): (i64, i64, i64) = c
+                .query_row(
+                    "SELECT u.est_bot, u.avatar_version, (SELECT officielle FROM communautes) FROM utilisateurs u",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!((bot, av, off), (0, 0, 0));
+            // Une seule communauté officielle possible.
+            c.execute("INSERT INTO communautes (id, nom, proprietaire_id, cree_le, officielle) VALUES ('c2','A','u1',1,1)", []).unwrap();
+            assert!(c.execute("INSERT INTO communautes (id, nom, proprietaire_id, cree_le, officielle) VALUES ('c3','B','u1',1,1)", []).is_err());
+            Ok(())
+        })
+        .unwrap();
         std::fs::remove_dir_all(&d).ok();
     }
 

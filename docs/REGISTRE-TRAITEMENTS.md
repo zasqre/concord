@@ -32,12 +32,12 @@
 | **Finalité** | Permettre à des personnes de créer un compte et d'échanger par messages, fichiers et appels dans des communautés, et par messages privés |
 | **Base légale** | Exécution du service demandé par la personne (RGPD art. 6.1.b) |
 | **Personnes concernées** | Les personnes qui créent un compte (de 15 ans et plus) |
-| **Données** | Pseudo ; empreinte Argon2id du mot de passe ; empreinte du code de secours ; date de création ; statut, texte de statut et « à propos » (facultatifs) ; surnom par communauté ; rôles ; messages de salons, réactions, fichiers ; clés **publiques** des appareils ; messages privés **chiffrés** en attente de livraison ; sessions (nom d'appareil, dates, empreinte du jeton) |
+| **Données** | Pseudo ; empreinte Argon2id du mot de passe ; empreinte du code de secours ; date de création ; statut, texte de statut et « à propos » (facultatifs) ; photo de profil, bannière et couleur (facultatives, chiffrées sur le disque) ; surnom par communauté ; rôles ; contacts, demandes de contact et invitations adressées ; bots créés dans une communauté (nom, description) ; messages de salons, réactions, fichiers ; clés **publiques** des appareils ; messages privés **chiffrés** en attente de livraison ; sessions (nom d'appareil, dates, empreinte du jeton) |
 | **Caractère obligatoire** | Le pseudo et le mot de passe sont nécessaires pour avoir un compte. Tout le reste est facultatif ou produit par l'usage |
 | **Données sensibles (art. 9)** | Aucune n'est demandée. Les personnes peuvent en écrire dans leurs messages : c'est pourquoi les salons sont chiffrés sur le disque et les MP de bout en bout |
-| **Destinataires** | Les membres des communautés (pseudo, statut, messages de la communauté) ; [ton hébergeur, s'il y en a un : sous‑traitant]. Personne d'autre |
+| **Destinataires** | Les membres des communautés (pseudo, statut, photo, bannière, messages de la communauté) ; les contacts (profil complet) ; [ton hébergeur, s'il y en a un : sous‑traitant]. Personne d'autre |
 | **Transferts hors UE** | Aucun côté serveur |
-| **Durées de conservation** | Compte : jusqu'à suppression par la personne. MP non livrés : au plus [90] jours (`CONCORD_CONSERVATION_MP_JOURS`). Sessions : [30] jours sans usage. Fichiers non attachés : 1 heure |
+| **Durées de conservation** | Compte : jusqu'à suppression par la personne. MP non livrés : au plus [90] jours (`CONCORD_CONSERVATION_MP_JOURS`). Sessions : [30] jours sans usage. Fichiers non attachés : 1 heure. Demandes de contact et invitations non traitées : 30 jours. Photos et bannières : jusqu'à ce que la personne les retire |
 | **Sécurité** | Voir SECURITE.md : Argon2id, chiffrement XChaCha20‑Poly1305 des salons et fichiers sur le disque, MP de bout en bout (Olm), TLS en ligne, limites anti‑abus, requêtes SQL paramétrées, droits 0600 sur la base et la clé, `secure_delete` |
 | **Droits** | Accès et portabilité (export), rectification, effacement : dans l'application. Opposition : par e‑mail. Voir RGPD.md §5 |
 

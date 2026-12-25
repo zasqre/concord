@@ -8,12 +8,17 @@ export const PERMS = {
   PARTAGE_ECRAN: 1 << 8, COUPER_AUTRES: 1 << 9, CREER_INVITATION: 1 << 10, EXCLURE: 1 << 11,
   BANNIR: 1 << 12, METTRE_EN_SOURDINE: 1 << 13, GERER_SALONS: 1 << 14, GERER_ROLES: 1 << 15,
   GERER_COMMUNAUTE: 1 << 16, VOIR_JOURNAL: 1 << 17, ADMINISTRATEUR: 1 << 18,
+  JOINDRE_FICHIERS: 1 << 19, CHANGER_SURNOM: 1 << 20, GERER_BOTS: 1 << 21,
 };
-export const PERMS_TOUTES = (1 << 19) - 1;
+export const PERMS_TOUTES = (1 << 22) - 1;
 
 export const peut = (droits, bit) => ((droits | 0) & (bit | PERMS.ADMINISTRATEUR)) !== 0;
 
 export const etat = creerEtat();
+
+/** Rempli par images.js : appelé chaque fois qu'on apprend le profil de quelqu'un (versions de sa photo et de sa bannière). */
+export const crochetsDonnees = { profil: null };
+export const noterProfil = (u) => { if (u?.id) crochetsDonnees.profil?.(u); };
 
 function creerEtat() {
   return {
@@ -39,6 +44,8 @@ function creerEtat() {
     statut: "en-ligne",
     // Messages privés chiffrés
     mp: { conversations: [], actuelle: null, nonLus: new Map(), avertissements: [] },
+    // Contacts, demandes et invitations reçues (voir actions.js : chargerSocial)
+    social: { contacts: [], recues: [], envoyees: [], invitations: [], charge: false },
   };
 }
 
@@ -129,6 +136,7 @@ export function definirMembres(commId, liste) {
   c.membres = new Map(liste.map((m) => [m.utilisateur.id, m]));
   for (const m of liste) {
     retenirPseudo(m.utilisateur.id, m.utilisateur.pseudo);
+    noterProfil(m.utilisateur);
     etat.presences.set(m.utilisateur.id, { presence: m.utilisateur.presence, statut_texte: m.utilisateur.statut_texte });
   }
   notifier("membres", commId);
@@ -141,6 +149,38 @@ export function retirerCommunaute(id) {
     etat.salonId = null;
   }
   notifier("communautes");
+}
+
+/* ---------- Contacts, demandes et invitations ---------- */
+export function definirContacts(c) {
+  etat.social.contacts = c.contacts ?? [];
+  etat.social.recues = c.recues ?? [];
+  etat.social.envoyees = c.envoyees ?? [];
+  etat.social.charge = true;
+  for (const u of [...etat.social.contacts, ...etat.social.recues, ...etat.social.envoyees]) { retenirPseudo(u.id, u.pseudo); noterProfil(u); }
+  notifier("social");
+}
+
+export function definirInvitationsRecues(liste) {
+  etat.social.invitations = liste ?? [];
+  notifier("social");
+}
+
+/** Les champs d'un profil qui changent en direct (la présence a son propre événement). */
+const CHAMPS_PROFIL = ["pseudo", "apropos", "avatar", "banniere", "couleur", "bot"];
+
+/** Quelqu'un a changé sa photo, sa bannière, sa couleur… : on met à jour chaque endroit où il apparaît. */
+export function appliquerProfil(u) {
+  if (!u?.id) return;
+  const copier = (cible) => {
+    if (cible) for (const k of CHAMPS_PROFIL) if (k in u) cible[k] = u[k];
+  };
+  retenirPseudo(u.id, u.pseudo);
+  noterProfil(u);
+  if (etat.moi?.id === u.id) copier(etat.moi);
+  for (const c of etat.communautes) copier(c.membres?.get(u.id)?.utilisateur);
+  for (const l of [etat.social.contacts, etat.social.recues, etat.social.envoyees]) copier(l.find((x) => x.id === u.id));
+  notifier("profil", u);
 }
 
 /* ---------- Qui est qui (surnom, rôle, couleur) dans la communauté ouverte ---------- */
@@ -389,6 +429,7 @@ export function appliquerEvenement(evt) {
       const c = trouverCommunaute(d.communaute_id);
       if (!c) break;
       retenirPseudo(d.membre.utilisateur.id, d.membre.utilisateur.pseudo);
+      noterProfil(d.membre.utilisateur);
       if (c.membres) {
         if (!c.membres.has(d.membre.utilisateur.id)) c.nb_membres++;
         c.membres.set(d.membre.utilisateur.id, d.membre);
@@ -441,6 +482,9 @@ export function appliquerEvenement(evt) {
       notifier("presence", d.utilisateur_id);
       break;
     }
+    case "profil_maj": appliquerProfil(d); break;
+    case "contacts_maj": notifier("contacts-a-recharger"); break;
+    case "invitations_maj": notifier("invitations-a-recharger"); break;
     case "frappe": quelquunEcrit(d.salon_id, d.utilisateur_id); break;
     case "voix_etat":
       if (d.participants.length === 0) etat.voix.delete(d.salon_id);

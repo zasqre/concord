@@ -35,7 +35,7 @@ with Monde(["alice", "bob"], extra_env={"CONCORD_FICHIER_MAX_MIO": "1"}) as m:
     pa.click("#bouton-reglages"); pa.wait_for_selector("#voile:not([hidden])")
     pa.click("#onglet-donnees")
     pa.wait_for_selector("#page-donnees:not([hidden])")
-    b.verifier("version 1" in pa.inner_text("#donnees-politique-etat"), "la page dit quelle version de la politique est acceptée", pa.inner_text("#donnees-politique-etat"))
+    b.verifier("version 2" in pa.inner_text("#donnees-politique-etat"), "la page dit quelle version de la politique est acceptée", pa.inner_text("#donnees-politique-etat"))
     b.verifier("code de secours" in pa.inner_text("#secours-etat"), "la page parle du code de secours", pa.inner_text("#secours-etat"))
     pa.screenshot(path="/tmp/e2e-mes-donnees.png")
     pa.click("#bouton-politique")

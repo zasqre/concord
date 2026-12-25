@@ -15,6 +15,10 @@ with Monde(["alice"]) as m:
     texte_info = p.inner_text("#info-serveur")
     b.verifier("configur" in texte_info.lower(), "l'écran dit que le serveur est à configurer", texte_info)
     p.click("#mode-inscription")
+    try:
+        p.wait_for_selector("#code-invitation", state="visible", timeout=3000)  # laisse l'animation du formulaire finir
+    except Exception:
+        pass
     b.verifier(p.is_visible("#code-invitation"), "le champ du code de démarrage apparaît")
     p.fill("#pseudo", "alice"); p.fill("#mdp", MDP)
     b.verifier(p.is_visible("#case-age + .case-boite") and p.is_visible("#case-politique + .case-boite"), "les cases « âge » et « politique » sont là")

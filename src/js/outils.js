@@ -57,11 +57,21 @@ export function varsCouleur(nom) {
   return { "--h": h, "--h2": (h + 48) % 360 };
 }
 
-export function avatar(nom, taille) {
+/** Rempli par images.js : met la photo de profil à la place de la lettre quand la personne en a une. */
+export const crochetsAvatar = { habiller: null };
+
+/** Le disque coloré avec l'initiale. Avec `uid`, la photo de profil de la personne le remplace si elle en a une. */
+export function avatar(nom, taille, uid = null) {
   const vars = varsCouleur(nom);
   if (taille) vars["--t"] = `${taille}px`;
   const initiale = ([...nom.trim()][0] ?? "?").toUpperCase();
-  return el("div", { classe: "avatar", vars, texte: initiale });
+  const n = el("div", { classe: "avatar", vars, texte: initiale });
+  if (uid) {
+    n.dataset.uid = uid;
+    n.dataset.initiale = initiale;
+    crochetsAvatar.habiller?.(n, uid);
+  }
+  return n;
 }
 
 export function heureActuelle() {
@@ -86,8 +96,11 @@ export function toast(texte, ms = 2800) {
   }, ms);
 }
 
+/** Réglages d'affichage partagés (changés par les Réglages). */
+export const formats = { heure12: false };
+
 export function heureDe(ts) {
-  return new Date(ts).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return new Date(ts).toLocaleTimeString(formats.heure12 ? "en-US" : "fr-FR", { hour: "2-digit", minute: "2-digit", hour12: formats.heure12 });
 }
 
 export function dateLongue(ts) {

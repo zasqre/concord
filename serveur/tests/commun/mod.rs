@@ -194,6 +194,13 @@ impl Srv {
         v["id"].as_str().unwrap().to_string()
     }
 
+    /// L'identifiant du rôle « tout le monde » d'une communauté.
+    pub async fn role_defaut(&self, u: &U, comm: &str) -> String {
+        let (st, d) = self.get(&format!("/communautes/{comm}"), u).await;
+        assert_eq!(st, 200, "détail : {d}");
+        d["roles"].as_array().unwrap().iter().find(|r| r["defaut"] == true).expect("rôle par défaut")["id"].as_str().unwrap().to_string()
+    }
+
     pub async fn message(&self, u: &U, salon: &str, texte: &str) -> Value {
         let (s, v) = self.post(&format!("/salons/{salon}/messages"), u, json!({"texte": texte})).await;
         assert_eq!(s, 201, "envoi de message : {v}");
@@ -236,6 +243,30 @@ impl Srv {
             r = r.bearer_auth(j);
         }
         let rep = r.send().await.expect("téléchargement");
+        let statut = rep.status().as_u16();
+        let h = rep.headers().clone();
+        (statut, h, rep.bytes().await.map(|b| b.to_vec()).unwrap_or_default())
+    }
+
+    /// Envoie des octets bruts (images de profil) avec la méthode donnée. Renvoie (statut, JSON).
+    pub async fn octets(&self, m: Method, chemin: &str, jeton: Option<&str>, octets: Vec<u8>) -> (u16, Value) {
+        let mut r = self.http.request(m, format!("{}{chemin}", self.base)).header("content-type", "application/octet-stream").body(octets);
+        if let Some(j) = jeton {
+            r = r.bearer_auth(j);
+        }
+        let rep = r.send().await.expect("envoi d'octets");
+        let statut = rep.status().as_u16();
+        let txt = rep.text().await.unwrap_or_default();
+        (statut, serde_json::from_str(&txt).unwrap_or(Value::Null))
+    }
+
+    /// Lit des octets (image) : (statut, en-têtes, octets).
+    pub async fn lire_octets(&self, chemin: &str, jeton: Option<&str>) -> (u16, reqwest::header::HeaderMap, Vec<u8>) {
+        let mut r = self.http.get(format!("{}{chemin}", self.base));
+        if let Some(j) = jeton {
+            r = r.bearer_auth(j);
+        }
+        let rep = r.send().await.expect("lecture d'octets");
         let statut = rep.status().as_u16();
         let h = rep.headers().clone();
         (statut, h, rep.bytes().await.map(|b| b.to_vec()).unwrap_or_default())

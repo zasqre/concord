@@ -57,15 +57,15 @@ async fn concord(appli: State<'_, Arc<Appli>>, commande: String, args: Option<Va
     appli.executer(&commande, args.unwrap_or(Value::Null)).await
 }
 
-/// Où garder la clé qui chiffre les données locales : le trousseau du système sur Mac et Windows,
+/// Où garder la clé qui chiffre les données locales : le trousseau du système sur Mac, iPhone et Windows,
 /// un fichier privé ailleurs.
 fn creer_coffre(dossier: &std::path::Path) -> Arc<dyn Coffre> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
     {
         let _ = dossier;
         Arc::new(concord_coeur::stockage::CoffreTrousseau::nouveau("com.concord.messagerie"))
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
     {
         Arc::new(concord_coeur::stockage::CoffreFichier::nouveau(dossier.join("cles")))
     }
@@ -74,8 +74,6 @@ fn creer_coffre(dossier: &std::path::Path) -> Arc<dyn Coffre> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
-        // Permet à l'interface de relancer l'app après une mise à jour.
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dossier = dossier_app(app.handle())?.join("reseau");
@@ -86,17 +84,22 @@ pub fn run() {
             });
             // Fichiers reçus et export des données : toujours dans « Téléchargements », choisi ici et jamais par la page web.
             let mut appli = Appli::nouvelle(dossier, coffre, emetteur);
-            if let Ok(d) = app.path().download_dir() {
+            // iPhone : pas de dossier « Téléchargements » ; on range les fichiers dans « Documents »,
+            // visible dans l'app Fichiers (voir Info.ios.plist).
+            if let Ok(d) = app.path().download_dir().or_else(|_| app.path().document_dir()) {
                 appli = appli.avec_telechargements(d);
             }
             app.manage(Arc::new(appli));
             Ok(())
         });
 
-    // Le système de mise à jour n'existe que sur ordinateur (pas sur téléphone).
+    // Le système de mise à jour (et « relancer l'app » après une mise à jour) n'existe que sur ordinateur,
+    // pas sur téléphone : sur iPhone, la nouvelle version vient de Xcode ou de TestFlight.
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        builder = builder
+            .plugin(tauri_plugin_process::init())
+            .plugin(tauri_plugin_updater::Builder::new().build());
     }
 
     builder

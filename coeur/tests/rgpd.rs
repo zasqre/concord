@@ -36,7 +36,7 @@ async fn inscrire(a: &Appli, m: &Monde, pseudo: &str) -> Value {
     let code = m.code_premier();
     a.executer(
         "inscrire",
-        json!({"adresse": m.url, "pseudo": pseudo, "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": 1, "age_confirme": true}),
+        json!({"adresse": m.url, "pseudo": pseudo, "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true}),
     )
     .await
     .unwrap()
@@ -49,7 +49,7 @@ async fn la_politique_se_lit_avant_de_s_inscrire_et_l_inscription_la_demande() {
     let a = appli(&p);
     // Lisible sans compte.
     let pol = a.executer("politique", json!({"adresse": m.url})).await.unwrap();
-    assert_eq!(pol["version"], 1);
+    assert_eq!(pol["version"], concord_protocole::VERSION_POLITIQUE);
     assert!(pol["texte"].as_str().unwrap().contains("Tes droits"), "{pol}");
     // Sans accepter la politique : l'interface ne peut même pas envoyer la demande.
     let e = a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP})).await.unwrap_err();
@@ -57,7 +57,7 @@ async fn la_politique_se_lit_avant_de_s_inscrire_et_l_inscription_la_demande() {
     // Âge non confirmé : le serveur refuse.
     let code = m.code_premier();
     let e = a
-        .executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": 1, "age_confirme": false}))
+        .executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": false}))
         .await
         .unwrap_err();
     assert_eq!((e.statut, e.code.as_deref()), (Some(400), Some("invalide")), "{e:?}");

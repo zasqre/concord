@@ -5,6 +5,8 @@
 import { $, el, avatar, toast, heureDe, dateLongue } from "./outils.js";
 import * as D from "./donnees.js";
 import * as A from "./actions.js";
+import { iconeEl } from "./icones.js";
+import { ouvrirEditionProfil } from "./profil-edition.js";
 
 const { etat } = D;
 export const STATUTS = ["en-ligne", "absent", "ne-pas-deranger", "invisible"];
@@ -37,7 +39,7 @@ export function appliquerProfil() {
   etat.statut = p.statut;
   const texte = libelleProfil();
   $("#profil-nom").textContent = etat.moi.pseudo;
-  $("#profil-avatar").replaceChildren(avatar(etat.moi.pseudo, 40));
+  $("#profil-avatar").replaceChildren(avatar(etat.moi.pseudo, 40, etat.moi.id));
   $("#profil-statut-texte").textContent = texte;
   $("#profil-statut .point-statut").dataset.statut = p.statut;
   $("#profil-point").dataset.statut = p.statut;
@@ -118,7 +120,7 @@ function construire() {
 
   popover().replaceChildren(
     el("div", { classe: "cp-tete" },
-      avatar(etat.moi.pseudo, 52),
+      avatar(etat.moi.pseudo, 52, etat.moi.id),
       el("div", { classe: "cp-nom" },
         el("strong", { texte: etat.moi.pseudo }),
         el("span", { classe: "doux", texte: `Membre depuis le ${depuis}` })
@@ -134,6 +136,9 @@ function construire() {
       el("div", { classe: "cp-ligne" }, el("h4", { texte: "À propos de moi" }), compteur),
       apropos
     ),
+    el("div", { classe: "cp-bloc" },
+      el("button", { type: "button", classe: "bouton petit secondaire bouton-plein", id: "bouton-photo-banniere", onClick: () => { fermerProfil(false); ouvrirEditionProfil(); } },
+        iconeEl("image"), el("span", { texte: "Ma photo, ma bannière et ma couleur…" }))),
     el("div", { classe: "cp-pied" }, annuler, enregistrer)
   );
 }

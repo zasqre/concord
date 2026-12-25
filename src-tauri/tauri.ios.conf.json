@@ -1,0 +1,15 @@
+{
+  "identifier": "com.zasqre.concord",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Concord",
+        "backgroundColor": "#faf9f5"
+      }
+    ]
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}

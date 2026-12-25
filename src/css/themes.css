@@ -83,3 +83,432 @@
   --toast-fond: #f1eee4;
   --toast-texte: #141413;
 }
+
+/* ---------- Minuit : sombre, bleu nuit ---------- */
+[data-theme="minuit"] {
+  color-scheme: dark;
+  --fond: #12141c;
+  --fond-2: #0d0f15;
+  --champ: #1a1d28;
+  --flottant: #1c1f2b;
+  --voile: rgba(0, 0, 0, 0.55);
+
+  --texte: #e8ebf5;
+  --texte-doux: #b4bacd;
+  --texte-faible: #8f96ab;
+
+  --survol: rgba(255, 255, 255, 0.07);
+  --bordure: #2a2e3d;
+  --bordure-forte: #454b62;
+  --ombre-flottant: 0 14px 40px -14px rgba(0, 0, 0, 0.7);
+
+  --accent: #7aa2f7;
+  --accent-texte: #8fb0f9;
+  --sur-accent: #0d0f15;
+  --focus: rgba(122, 162, 247, 0.45);
+  --selection: rgba(122, 162, 247, 0.35);
+
+  --logo-a: #e8ebf5;
+  --logo-b: #7aa2f7;
+
+  --pseudo-s: 55%; --pseudo-l: 72%;
+  --av-s: 30%; --av-l: 30%; --av-t: 88%;
+
+  --danger: #ff8a95;
+  --succes: #7fd1a0;
+  --defile: rgba(255, 255, 255, 0.18);
+  --defile-fort: rgba(255, 255, 255, 0.32);
+
+  --toast-fond: #e8ebf5;
+  --toast-texte: #12141c;
+}
+
+/* ---------- Forêt : sombre, vert mousse ---------- */
+[data-theme="foret"] {
+  color-scheme: dark;
+  --fond: #131a16;
+  --fond-2: #0e1411;
+  --champ: #1a231e;
+  --flottant: #1c2620;
+  --voile: rgba(0, 0, 0, 0.55);
+
+  --texte: #e6efe7;
+  --texte-doux: #b3c4b6;
+  --texte-faible: #8ea194;
+
+  --survol: rgba(255, 255, 255, 0.07);
+  --bordure: #2a372f;
+  --bordure-forte: #43544a;
+  --ombre-flottant: 0 14px 40px -14px rgba(0, 0, 0, 0.7);
+
+  --accent: #8fc38a;
+  --accent-texte: #a0d09b;
+  --sur-accent: #0e1411;
+  --focus: rgba(143, 195, 138, 0.45);
+  --selection: rgba(143, 195, 138, 0.35);
+
+  --logo-a: #e6efe7;
+  --logo-b: #8fc38a;
+
+  --pseudo-s: 55%; --pseudo-l: 72%;
+  --av-s: 30%; --av-l: 30%; --av-t: 88%;
+
+  --danger: #ff9a8a;
+  --succes: #8fc38a;
+  --defile: rgba(255, 255, 255, 0.18);
+  --defile-fort: rgba(255, 255, 255, 0.32);
+
+  --toast-fond: #e6efe7;
+  --toast-texte: #131a16;
+}
+
+/* ---------- Crépuscule : sombre, mauve doux ---------- */
+[data-theme="crepuscule"] {
+  color-scheme: dark;
+  --fond: #1b1624;
+  --fond-2: #14101b;
+  --champ: #231d2e;
+  --flottant: #261f32;
+  --voile: rgba(0, 0, 0, 0.55);
+
+  --texte: #efe9f7;
+  --texte-doux: #c1b6d2;
+  --texte-faible: #9d92b0;
+
+  --survol: rgba(255, 255, 255, 0.07);
+  --bordure: #3a3049;
+  --bordure-forte: #55486f;
+  --ombre-flottant: 0 14px 40px -14px rgba(0, 0, 0, 0.7);
+
+  --accent: #d9a0e6;
+  --accent-texte: #e6b4f0;
+  --sur-accent: #14101b;
+  --focus: rgba(217, 160, 230, 0.45);
+  --selection: rgba(217, 160, 230, 0.35);
+
+  --logo-a: #efe9f7;
+  --logo-b: #d9a0e6;
+
+  --pseudo-s: 55%; --pseudo-l: 72%;
+  --av-s: 30%; --av-l: 30%; --av-t: 88%;
+
+  --danger: #ff8f9d;
+  --succes: #8fd6a8;
+  --defile: rgba(255, 255, 255, 0.18);
+  --defile-fort: rgba(255, 255, 255, 0.32);
+
+  --toast-fond: #efe9f7;
+  --toast-texte: #1b1624;
+}
+
+/* ---------- Graphite : sombre, gris neutre ---------- */
+[data-theme="graphite"] {
+  color-scheme: dark;
+  --fond: #1e1f22;
+  --fond-2: #161719;
+  --champ: #26272b;
+  --flottant: #2a2b30;
+  --voile: rgba(0, 0, 0, 0.55);
+
+  --texte: #eceef1;
+  --texte-doux: #bcc0c8;
+  --texte-faible: #979ca6;
+
+  --survol: rgba(255, 255, 255, 0.07);
+  --bordure: #37393f;
+  --bordure-forte: #50535b;
+  --ombre-flottant: 0 14px 40px -14px rgba(0, 0, 0, 0.7);
+
+  --accent: #6fc2b0;
+  --accent-texte: #82d0be;
+  --sur-accent: #101312;
+  --focus: rgba(111, 194, 176, 0.45);
+  --selection: rgba(111, 194, 176, 0.35);
+
+  --logo-a: #eceef1;
+  --logo-b: #6fc2b0;
+
+  --pseudo-s: 45%; --pseudo-l: 72%;
+  --av-s: 14%; --av-l: 30%; --av-t: 88%;
+
+  --danger: #ff8f8a;
+  --succes: #7fd1a0;
+  --defile: rgba(255, 255, 255, 0.18);
+  --defile-fort: rgba(255, 255, 255, 0.32);
+
+  --toast-fond: #eceef1;
+  --toast-texte: #1e1f22;
+}
+
+/* ---------- Noir profond : noir pur, pour les écrans oled ---------- */
+[data-theme="oled"] {
+  color-scheme: dark;
+  --fond: #000000;
+  --fond-2: #0a0a0a;
+  --champ: #121212;
+  --flottant: #141414;
+  --voile: rgba(0, 0, 0, 0.7);
+
+  --texte: #f2f2f2;
+  --texte-doux: #c2c2c2;
+  --texte-faible: #9c9c9c;
+
+  --survol: rgba(255, 255, 255, 0.07);
+  --bordure: #262626;
+  --bordure-forte: #444444;
+  --ombre-flottant: 0 14px 40px -14px rgba(0, 0, 0, 0.7);
+
+  --accent: #e8b07a;
+  --accent-texte: #efbd8e;
+  --sur-accent: #000000;
+  --focus: rgba(232, 176, 122, 0.45);
+  --selection: rgba(232, 176, 122, 0.35);
+
+  --logo-a: #f2f2f2;
+  --logo-b: #e8b07a;
+
+  --pseudo-s: 55%; --pseudo-l: 72%;
+  --av-s: 20%; --av-l: 22%; --av-t: 88%;
+
+  --danger: #ff8f8a;
+  --succes: #7fd1a0;
+  --defile: rgba(255, 255, 255, 0.18);
+  --defile-fort: rgba(255, 255, 255, 0.32);
+
+  --toast-fond: #f2f2f2;
+  --toast-texte: #000000;
+}
+
+/* ---------- Contraste fort : noir et blanc, lisible de loin ---------- */
+[data-theme="contraste"] {
+  color-scheme: dark;
+  --fond: #000000;
+  --fond-2: #000000;
+  --champ: #000000;
+  --flottant: #0a0a0a;
+  --voile: rgba(0, 0, 0, 0.8);
+
+  --texte: #ffffff;
+  --texte-doux: #ffffff;
+  --texte-faible: #ececec;
+
+  --survol: rgba(255, 255, 255, 0.2);
+  --bordure: #bdbdbd;
+  --bordure-forte: #ffffff;
+  --ombre-flottant: 0 14px 40px -14px rgba(0, 0, 0, 0.7);
+
+  --accent: #ffd60a;
+  --accent-texte: #ffd60a;
+  --sur-accent: #000000;
+  --focus: rgba(255, 214, 10, 0.7);
+  --selection: rgba(255, 214, 10, 0.45);
+
+  --logo-a: #ffffff;
+  --logo-b: #ffd60a;
+
+  --pseudo-s: 70%; --pseudo-l: 78%;
+  --av-s: 20%; --av-l: 22%; --av-t: 95%;
+
+  --danger: #ff7b7b;
+  --succes: #5dff8b;
+  --defile: rgba(255, 255, 255, 0.5);
+  --defile-fort: rgba(255, 255, 255, 0.8);
+
+  --toast-fond: #ffffff;
+  --toast-texte: #000000;
+}
+
+/* ---------- Lavande : clair, lilas ---------- */
+[data-theme="lavande"] {
+  color-scheme: light;
+  --fond: #f8f6fc;
+  --fond-2: #efebf7;
+  --champ: #ffffff;
+  --flottant: #fdfcff;
+  --voile: rgba(20, 20, 19, 0.4);
+
+  --texte: #1d1830;
+  --texte-doux: #4f4868;
+  --texte-faible: #665f80;
+
+  --survol: rgba(20, 20, 19, 0.06);
+  --bordure: #ddd6ee;
+  --bordure-forte: #c4badd;
+  --ombre-flottant: 0 14px 36px -14px rgba(20, 20, 19, 0.3);
+
+  --accent: #a58ada;
+  --accent-texte: #6b4aa8;
+  --sur-accent: #1d1830;
+  --focus: rgba(165, 138, 218, 0.4);
+  --selection: rgba(165, 138, 218, 0.3);
+
+  --logo-a: #1d1830;
+  --logo-b: #a58ada;
+
+  --pseudo-s: 48%; --pseudo-l: 31%;
+  --av-s: 46%; --av-l: 82%; --av-t: 22%;
+
+  --danger: #b3261e;
+  --succes: #3f7d52;
+  --defile: rgba(20, 20, 19, 0.16);
+  --defile-fort: rgba(20, 20, 19, 0.3);
+
+  --toast-fond: #1d1830;
+  --toast-texte: #f8f6fc;
+}
+
+/* ---------- Océan : clair, bleu-vert ---------- */
+[data-theme="ocean"] {
+  color-scheme: light;
+  --fond: #f4f9fa;
+  --fond-2: #e8f1f4;
+  --champ: #ffffff;
+  --flottant: #fbfeff;
+  --voile: rgba(20, 20, 19, 0.4);
+
+  --texte: #0f1f26;
+  --texte-doux: #3e5560;
+  --texte-faible: #566d77;
+
+  --survol: rgba(20, 20, 19, 0.06);
+  --bordure: #d3e2e8;
+  --bordure-forte: #b0c9d3;
+  --ombre-flottant: 0 14px 36px -14px rgba(20, 20, 19, 0.3);
+
+  --accent: #4aa3b5;
+  --accent-texte: #1d6a7a;
+  --sur-accent: #0f1f26;
+  --focus: rgba(74, 163, 181, 0.4);
+  --selection: rgba(74, 163, 181, 0.3);
+
+  --logo-a: #0f1f26;
+  --logo-b: #4aa3b5;
+
+  --pseudo-s: 48%; --pseudo-l: 31%;
+  --av-s: 46%; --av-l: 82%; --av-t: 22%;
+
+  --danger: #b3261e;
+  --succes: #2f7d5b;
+  --defile: rgba(20, 20, 19, 0.16);
+  --defile-fort: rgba(20, 20, 19, 0.3);
+
+  --toast-fond: #0f1f26;
+  --toast-texte: #f4f9fa;
+}
+
+/* ---------- Rose poudré : clair, rose tendre ---------- */
+[data-theme="rose"] {
+  color-scheme: light;
+  --fond: #fdf7f8;
+  --fond-2: #f8ebee;
+  --champ: #ffffff;
+  --flottant: #fffcfc;
+  --voile: rgba(20, 20, 19, 0.4);
+
+  --texte: #2a1519;
+  --texte-doux: #6a4a52;
+  --texte-faible: #7a5a62;
+
+  --survol: rgba(20, 20, 19, 0.06);
+  --bordure: #efd9de;
+  --bordure-forte: #dfbcc5;
+  --ombre-flottant: 0 14px 36px -14px rgba(20, 20, 19, 0.3);
+
+  --accent: #e591ab;
+  --accent-texte: #aa3560;
+  --sur-accent: #2a1519;
+  --focus: rgba(229, 145, 171, 0.4);
+  --selection: rgba(229, 145, 171, 0.3);
+
+  --logo-a: #2a1519;
+  --logo-b: #e591ab;
+
+  --pseudo-s: 48%; --pseudo-l: 31%;
+  --av-s: 46%; --av-l: 82%; --av-t: 22%;
+
+  --danger: #b3261e;
+  --succes: #3f7d52;
+  --defile: rgba(20, 20, 19, 0.16);
+  --defile-fort: rgba(20, 20, 19, 0.3);
+
+  --toast-fond: #2a1519;
+  --toast-texte: #fdf7f8;
+}
+
+/* ---------- Ardoise : clair, gris neutre ---------- */
+[data-theme="ardoise"] {
+  color-scheme: light;
+  --fond: #f6f7f8;
+  --fond-2: #eceef0;
+  --champ: #ffffff;
+  --flottant: #ffffff;
+  --voile: rgba(20, 20, 19, 0.4);
+
+  --texte: #16181c;
+  --texte-doux: #4a4f58;
+  --texte-faible: #626873;
+
+  --survol: rgba(20, 20, 19, 0.06);
+  --bordure: #dcdfe3;
+  --bordure-forte: #c0c5cc;
+  --ombre-flottant: 0 14px 36px -14px rgba(20, 20, 19, 0.3);
+
+  --accent: #5b8def;
+  --accent-texte: #2756c4;
+  --sur-accent: #0b1220;
+  --focus: rgba(91, 141, 239, 0.4);
+  --selection: rgba(91, 141, 239, 0.3);
+
+  --logo-a: #16181c;
+  --logo-b: #5b8def;
+
+  --pseudo-s: 45%; --pseudo-l: 31%;
+  --av-s: 14%; --av-l: 84%; --av-t: 22%;
+
+  --danger: #b3261e;
+  --succes: #2f7d4f;
+  --defile: rgba(20, 20, 19, 0.16);
+  --defile-fort: rgba(20, 20, 19, 0.3);
+
+  --toast-fond: #16181c;
+  --toast-texte: #f6f7f8;
+}
+
+/* ---------- Repère : clair, bleu et orange (daltonisme) ---------- */
+[data-theme="repere"] {
+  color-scheme: light;
+  --fond: #fbfbf8;
+  --fond-2: #f1f1ec;
+  --champ: #ffffff;
+  --flottant: #ffffff;
+  --voile: rgba(20, 20, 19, 0.4);
+
+  --texte: #111111;
+  --texte-doux: #444444;
+  --texte-faible: #5c5c5c;
+
+  --survol: rgba(20, 20, 19, 0.06);
+  --bordure: #dcdcd4;
+  --bordure-forte: #b9b9ae;
+  --ombre-flottant: 0 14px 36px -14px rgba(20, 20, 19, 0.3);
+
+  --accent: #0072b2;
+  --accent-texte: #005a8c;
+  --sur-accent: #ffffff;
+  --focus: rgba(0, 114, 178, 0.4);
+  --selection: rgba(0, 114, 178, 0.3);
+
+  --logo-a: #111111;
+  --logo-b: #0072b2;
+
+  --pseudo-s: 35%; --pseudo-l: 30%;
+  --av-s: 46%; --av-l: 82%; --av-t: 22%;
+
+  --danger: #b34700;
+  --succes: #0072b2;
+  --defile: rgba(20, 20, 19, 0.16);
+  --defile-fort: rgba(20, 20, 19, 0.3);
+
+  --toast-fond: #111111;
+  --toast-texte: #fbfbf8;
+}

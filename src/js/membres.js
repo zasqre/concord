@@ -9,6 +9,8 @@ import { api, seg } from "./reseau.js";
 import { crochets } from "./chat.js";
 import { moderer, ouvrirRolesMembre } from "./admin.js";
 import { confirmer } from "./modale.js";
+import { banniere } from "./images.js";
+import { relationAvec, peutEcrire } from "./personnes.js";
 
 const { etat, PERMS } = D;
 const donneeStatut = (presence) => (presence === "hors-ligne" ? "invisible" : presence);
@@ -22,7 +24,7 @@ export function afficherMembres() {
   const enLigne = membres.filter((m) => m.utilisateur.presence !== "hors-ligne");
   const vedettes = (enLigne.length ? enLigne : membres).slice(0, 4);
   pile.replaceChildren(
-    ...vedettes.map((m) => avatar(m.utilisateur.pseudo, 34)),
+    ...vedettes.map((m) => avatar(m.utilisateur.pseudo, 34, m.utilisateur.id)),
     ...(c.nb_membres > vedettes.length ? [el("span", { classe: "pile-plus", texte: `+${c.nb_membres - vedettes.length}` })] : [])
   );
   pile.setAttribute("aria-label", `${c.nb_membres} membre${c.nb_membres > 1 ? "s" : ""}`);
@@ -34,7 +36,7 @@ export function afficherMembres() {
     return el("li", { classe: "membre" + (u.presence === "hors-ligne" ? " hors-ligne" : ""), tabindex: "0", role: "button", "data-uid": u.id, "aria-label": `${D.nomAffiche(u.id)}, ${libellePresence[u.presence] ?? ""}`,
       onClick: (e) => carteMembre(u.id, e.currentTarget),
       onKeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); carteMembre(u.id, e.currentTarget); } } },
-      avatar(u.pseudo, 32),
+      avatar(u.pseudo, 32, u.id),
       el("span", { classe: "membre-nom" },
         el("strong", { classe: "pseudo-couleur", vars: varsCouleur(u.pseudo), ...(D.couleurRole(u.id) ? { style: `color:${D.couleurRole(u.id)}` } : {}) },
           D.nomAffiche(u.id), chef ? el("span", { classe: "couronne", title: "Propriétaire" }, iconeEl("couronne")) : null, D.estMoi(u.id) ? " (toi)" : ""),
@@ -72,10 +74,16 @@ export async function carteMembre(userId, ancre) {
   const droits = c?.mes_permissions ?? 0;
   const item = (icone, texte, fn, danger = false) =>
     el("button", { type: "button", classe: "menu-item" + (danger ? " danger" : ""), onClick: () => { fermerCarte(); fn(); } }, iconeEl(icone), el("span", { texte }));
+  const relation = relationAvec(userId);
   const actions = el("div", { classe: "actions" },
-    !moi ? item("enveloppe", "Envoyer un message privé", () => crochets.ouvrirMp(userId)) : null,
-    !moi ? item("telephone", "Appeler", () => crochets.appeler?.(userId, false)) : null,
-    !moi ? item("camera", "Appel vidéo", () => crochets.appeler?.(userId, true)) : null,
+    !moi && peutEcrire(relation) ? item("enveloppe", "Envoyer un message privé", () => crochets.ouvrirMp(userId)) : null,
+    !moi && peutEcrire(relation) ? item("telephone", "Appeler", () => crochets.appeler?.(userId, false)) : null,
+    !moi && peutEcrire(relation) ? item("camera", "Appel vidéo", () => crochets.appeler?.(userId, true)) : null,
+    !moi && relation === "inconnu" ? item("utilisateur_plus", "Ajouter en contact", () => A.essayer(() => A.demanderContact(userId).then(() => toast(`Demande envoyée à ${u.pseudo}`)))) : null,
+    !moi && relation === "communaute" ? item("utilisateur_plus", "Ajouter en contact", () => A.essayer(() => A.demanderContact(userId).then(() => toast(`Demande envoyée à ${u.pseudo}`)))) : null,
+    !moi && relation === "demande_envoyee" ? item("utilisateur_plus", "Annuler la demande de contact", () => A.essayer(() => A.retirerContact(userId))) : null,
+    !moi && relation === "demande_recue" ? item("coche", "Accepter la demande de contact", () => A.essayer(() => A.demanderContact(userId).then(() => toast(`${u.pseudo} est maintenant dans tes contacts`)))) : null,
+    !moi && relation === "contact" ? item("utilisateur_plus", "Retirer des contacts", () => A.essayer(() => A.retirerContact(userId))) : null,
     D.peut(droits, PERMS.GERER_ROLES) || moi ? item("crayon", moi ? "Changer mon surnom ici" : "Changer le surnom", () => moderer("surnom", c, userId)) : null,
     D.peut(droits, PERMS.GERER_ROLES) && !moi && u.id !== c.proprietaire_id ? item("couronne", "Gérer les rôles", () => ouvrirRolesMembre(c, userId)) : null,
     D.peut(droits, PERMS.METTRE_EN_SOURDINE) && !moi && u.id !== c.proprietaire_id ? item("micro_barre", "Mettre en sourdine", () => moderer("sourdine", c, userId)) : null,
@@ -86,8 +94,9 @@ export async function carteMembre(userId, ancre) {
       if (ok) await A.essayer(() => api("PUT", `/bloques/${userId}`, {}).then(() => toast(`${u.pseudo} est bloqué`)));
     }, true) : null
   );
-  carte = el("div", { classe: "carte-membre panneau", role: "dialog", "aria-label": `Profil de ${u.pseudo}` },
-    el("div", { classe: "cp-tete" }, avatar(u.pseudo, 52),
+  carte = el("div", { classe: "carte-membre panneau avec-banniere", role: "dialog", "aria-label": `Profil de ${u.pseudo}` },
+    banniere(userId, u.pseudo),
+    el("div", { classe: "cp-tete" }, avatar(u.pseudo, 52, u.id),
       el("div", { classe: "cp-nom" }, el("strong", { texte: D.nomAffiche(userId) }),
         el("span", { classe: "doux", texte: `@${u.pseudo} · ${libellePresence[u.presence] ?? ""}` }),
         u.statut_texte ? el("span", { classe: "doux", texte: u.statut_texte }) : null)),

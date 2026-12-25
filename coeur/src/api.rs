@@ -19,6 +19,17 @@ use std::sync::RwLock;
 use std::time::Duration;
 
 const REPONSE_MAX: usize = 4 * 1024 * 1024;
+/// Une image de profil fait au plus 2 Mio : au-delà, le serveur nous ment.
+const IMAGE_LECTURE_MAX: usize = 3 * 1024 * 1024;
+
+/// Les trois sortes d'images que le serveur garde.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GenreImage {
+    Avatar,
+    Banniere,
+    Icone,
+}
 
 pub struct Api {
     adresse: Adresse,
@@ -117,6 +128,47 @@ impl Api {
         let r = self.requete(Method::GET, &format!("/fichiers/{}", id_sur(id)?))?.timeout(Duration::from_secs(180));
         let (genre, octets) = self.lire(r, max).await?;
         Ok((genre.unwrap_or_else(|| "application/octet-stream".into()), octets))
+    }
+
+    // ── images de profil et d'icône ──
+    /// Chemin d'une image. `id` = la personne (lecture d'avatar/bannière) ou la communauté (icône) ;
+    /// sans `id`, c'est TON avatar ou TA bannière (envoi, retrait).
+    fn chemin_image(genre: GenreImage, id: Option<&str>) -> Res<String> {
+        Ok(match (genre, id) {
+            (GenreImage::Avatar, None) => "/moi/avatar".to_string(),
+            (GenreImage::Banniere, None) => "/moi/banniere".to_string(),
+            (GenreImage::Avatar, Some(i)) => format!("/utilisateurs/{}/avatar", id_sur(i)?),
+            (GenreImage::Banniere, Some(i)) => format!("/utilisateurs/{}/banniere", id_sur(i)?),
+            (GenreImage::Icone, Some(i)) => format!("/communautes/{}/icone", id_sur(i)?),
+            (GenreImage::Icone, None) => return Err(Erreur::Invalide("Il faut dire de quelle communauté.".into())),
+        })
+    }
+
+    /// Envoie une image (déjà réduite par l'application) ; renvoie `{version}`.
+    pub async fn envoyer_image(&self, genre: GenreImage, id: Option<&str>, octets: Vec<u8>) -> Res<Value> {
+        let chemin = Self::chemin_image(genre, if genre == GenreImage::Icone { id } else { None })?;
+        let r = self
+            .requete(Method::PUT, &chemin)?
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(Duration::from_secs(60))
+            .body(octets);
+        let (_, rep) = self.lire(r, REPONSE_MAX).await?;
+        serde_json::from_slice(&rep).map_err(|_| Erreur::Reseau("réponse du serveur inattendue".into()))
+    }
+
+    pub async fn retirer_image(&self, genre: GenreImage, id: Option<&str>) -> Res<()> {
+        let chemin = Self::chemin_image(genre, if genre == GenreImage::Icone { id } else { None })?;
+        let r = self.requete(Method::DELETE, &chemin)?;
+        self.lire(r, REPONSE_MAX).await?;
+        Ok(())
+    }
+
+    /// Lit une image : (type annoncé, contenu). 404 si la personne n'en a pas (ou si on n'a pas le droit de la voir).
+    pub async fn lire_image(&self, genre: GenreImage, id: &str) -> Res<(String, Vec<u8>)> {
+        let chemin = Self::chemin_image(genre, Some(id))?;
+        let r = self.requete(Method::GET, &chemin)?.timeout(Duration::from_secs(30));
+        let (g, octets) = self.lire(r, IMAGE_LECTURE_MAX).await?;
+        Ok((g.unwrap_or_else(|| "application/octet-stream".into()), octets))
     }
 
     // ── RGPD ──

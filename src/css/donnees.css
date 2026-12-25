@@ -74,6 +74,7 @@
 
 .pieces-jointes { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 32px 0; }
 .pieces-jointes[hidden] { display: none; }
+.piece-limite { flex-basis: 100%; margin: 0; }
 .piece {
   display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 6px 5px 11px;
   border: 1px solid var(--bordure-forte); border-radius: 999px; background: var(--champ); font-size: 13.5px;

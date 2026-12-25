@@ -6,7 +6,7 @@
 //! après l'envoi. Elle ne reçoit que des résultats.
 
 use crate::adresse::Adresse;
-use crate::api::Api;
+use crate::api::{Api, GenreImage};
 use crate::client::{maintenant_ms, Client};
 use crate::erreur::{Erreur, Res};
 use crate::stockage::Coffre;
@@ -55,6 +55,8 @@ impl From<Erreur> for ErreurCommande {
 
 /// Taille maximale d'un fichier échangé avec le serveur (le serveur a sa propre limite, plus basse).
 const FICHIER_ENVOI_MAX: usize = 64 * 1024 * 1024;
+/// Plus que la plus grosse image acceptée par le serveur (la bannière : 2 Mio) : on refuse avant d'envoyer.
+const IMAGE_ENVOI_MAX: usize = 2 * 1024 * 1024 + 64 * 1024;
 
 struct Connecte {
     client: Arc<Client>,
@@ -166,6 +168,17 @@ struct ArgsId {
     id: String,
 }
 
+#[derive(Deserialize)]
+struct ArgsImage {
+    genre: GenreImage,
+    /// Pour `lire` : la personne ou la communauté. Pour `envoyer`/`retirer` : la communauté (icône), sinon rien.
+    #[serde(default)]
+    id: Option<String>,
+    /// `envoyer` seulement : le contenu en base64.
+    #[serde(default)]
+    donnees: Option<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct SessionEnregistree {
     adresse: String,
@@ -187,6 +200,10 @@ fn chemin_reserve(chemin: &str) -> bool {
         || c.starts_with("/compte/")
         || c == "/moi/export"
         || c.starts_with("/fichiers/")
+        || c == "/moi/avatar"
+        || c == "/moi/banniere"
+        || (c.starts_with("/utilisateurs/") && (c.ends_with("/avatar") || c.ends_with("/banniere")))
+        || (c.starts_with("/communautes/") && c.ends_with("/icone"))
         || (c.starts_with("/salons/") && c.ends_with("/fichiers"))
         || c.starts_with("/mp/")
         || c == "/ws"
@@ -361,6 +378,31 @@ impl Appli {
                 let (genre, octets) = c.api().telecharger_fichier(&a.id, FICHIER_ENVOI_MAX).await?;
                 Ok(json!({"genre": genre, "donnees": base64::engine::general_purpose::STANDARD.encode(octets)}))
             }
+            "image_envoyer" => {
+                let a: ArgsImage = args(a)?;
+                let (c, _) = self.client().await?;
+                let octets = base64::engine::general_purpose::STANDARD
+                    .decode(a.donnees.unwrap_or_default().as_bytes())
+                    .map_err(|_| Erreur::Invalide("Image illisible.".into()))?;
+                if octets.is_empty() || octets.len() > IMAGE_ENVOI_MAX {
+                    return Err(Erreur::Invalide("Cette image est vide ou trop grosse.".into()));
+                }
+                c.api().envoyer_image(a.genre, a.id.as_deref(), octets).await
+            }
+            "image_retirer" => {
+                let a: ArgsImage = args(a)?;
+                let (c, _) = self.client().await?;
+                c.api().retirer_image(a.genre, a.id.as_deref()).await?;
+                Ok(Value::Null)
+            }
+            "image_lire" => {
+                // Pour AFFICHER : la page reçoit le contenu en base64 et le garde en mémoire (clé = identifiant + version).
+                let a: ArgsImage = args(a)?;
+                let id = a.id.ok_or_else(|| Erreur::Invalide("Il faut dire de qui est l'image.".into()))?;
+                let (c, _) = self.client().await?;
+                let (genre, octets) = c.api().lire_image(a.genre, &id).await?;
+                Ok(json!({"genre": genre, "donnees": base64::engine::general_purpose::STANDARD.encode(octets)}))
+            }
             "fichier_enregistrer" => {
                 // Pour GARDER un fichier : écrit dans « Téléchargements » sans jamais écraser ni ouvrir quoi que ce soit.
                 let a: ArgsFichierEnregistrer = args(a)?;
@@ -519,6 +561,11 @@ mod tests {
             "/moi/export",
             "/fichiers/abc",
             "/salons/abc/fichiers?nom=x",
+            "/moi/avatar",
+            "/moi/banniere",
+            "/utilisateurs/abc/avatar",
+            "/utilisateurs/abc/banniere",
+            "/communautes/abc/icone",
         ] {
             assert!(chemin_reserve(r), "{r}");
         }
@@ -527,6 +574,7 @@ mod tests {
             "/communautes",
             "/salons/x/messages?limite=5",
             "/utilisateurs/abc",
+            "/communautes/abc/bots",
             "/deconnexion-partout",
             "/bloques/x",
             "/moi/code-secours",

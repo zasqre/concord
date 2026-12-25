@@ -48,7 +48,7 @@ pub fn journaliser(
 }
 
 /// Envoie à chaque membre connecté la communauté telle que LUI la voit (ses droits).
-fn notifier_communaute(e: &E, comm: &str) {
+pub(crate) fn notifier_communaute(e: &E, comm: &str) {
     let Ok(dest) = e.en_ligne_dans(comm) else { return };
     e.diffuser_par(&dest, |uid| {
         e.db.avec(|c| lecteurs::communaute_pour(c, comm, uid)).ok().map(Evenement::CommunauteMaj)
@@ -88,7 +88,7 @@ fn notifier_droits(e: &E, comm: &str) {
     }
 }
 
-fn notifier_membre(e: &E, comm: &str, uid: &str) {
+pub(crate) fn notifier_membre(e: &E, comm: &str, uid: &str) {
     let Ok(dest) = e.en_ligne_dans(comm) else { return };
     if let Ok(Some(m)) = e.db.avec(|c| lecteurs::membre(c, &e.hub, comm, uid)) {
         e.diffuser(&dest, &Evenement::MembreMaj { communaute_id: comm.to_string(), membre: m });
@@ -113,6 +113,7 @@ pub async fn creer(
     auth: Auth,
     Corps(req): Corps<CreerCommunaute>,
 ) -> Res<(StatusCode, Json<DetailCommunaute>)> {
+    auth.humain()?;
     limite(&e, &format!("creer:{}", auth.id), e.cfg.limites.creations)?;
     let nom = valid::nom(&req.nom, NOM_MAX, "Communauté")?;
     let l = e.cfg.limites.clone();
@@ -181,9 +182,28 @@ pub async fn modifier(
     let id = communaute_existe_id(&id)?;
     let nom = req.nom.as_deref().map(|n| valid::nom(n, NOM_MAX, "Communauté")).transpose()?;
     let regles = req.regles.as_deref().map(valid::regles).transpose()?;
+    let description = req.description.as_deref().map(|d| valid::texte_court(d, DESCRIPTION_MAX, "Description")).transpose()?;
+    let role_arrivee = req.role_arrivee.as_deref().map(|r| if r.is_empty() { Ok(None) } else { valid::id(r).map(|x| Some(x.to_string())) }).transpose()?;
     let rep = e.db.transaction(|tx| {
         let m = permissions::exiger_membre(tx, &id, &auth.id)?;
         permissions::exiger(&m, GERER_COMMUNAUTE)?;
+        if let Some(d) = &description {
+            tx.execute("UPDATE communautes SET description = ?1 WHERE id = ?2", params![d, id])?;
+            journaliser(tx, &id, Some(&auth.id), "communaute_decrite", Some(&id), "")?;
+        }
+        if let Some(r) = &role_arrivee {
+            if let Some(rid) = r {
+                // Le rôle d'arrivée doit exister ici, ne pas être « tout le monde », et ne pas dépasser tes propres droits.
+                permissions::exiger(&m, GERER_ROLES)?;
+                let role = lecteurs::role(tx, rid).map_err(|_| Erreur::invalide("Ce rôle n'existe pas."))?;
+                if role.communaute_id != id || role.defaut {
+                    return Err(Erreur::invalide("Ce rôle ne peut pas servir de rôle d'arrivée."));
+                }
+                permissions::peut_accorder(&m, role.permissions)?;
+            }
+            tx.execute("UPDATE communautes SET role_arrivee_id = ?1 WHERE id = ?2", params![r, id])?;
+            journaliser(tx, &id, Some(&auth.id), "role_arrivee_change", r.as_deref(), "")?;
+        }
         if let Some(n) = &nom {
             tx.execute("UPDATE communautes SET nom = ?1 WHERE id = ?2", params![n, id])?;
             journaliser(tx, &id, Some(&auth.id), "communaute_renommee", Some(&id), n)?;
@@ -239,7 +259,13 @@ pub async fn supprimer(
         if !m.proprietaire {
             return Err(Erreur::interdit("Seul le propriétaire peut supprimer la communauté."));
         }
-        let nom: String = tx.query_row("SELECT nom FROM communautes WHERE id = ?1", [&id], |r| r.get(0))?;
+        let (nom, officielle): (String, i64) =
+            tx.query_row("SELECT nom, officielle FROM communautes WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if officielle != 0 {
+            return Err(Erreur::conflit(
+                "La communauté officielle ne peut pas être supprimée. Pour la retirer, règle CONCORD_COMMUNAUTE_OFFICIELLE=non sur le serveur.",
+            ));
+        }
         if req.confirmation.trim() != nom {
             return Err(Erreur::invalide("Retape le nom exact de la communauté pour confirmer."));
         }
@@ -364,6 +390,11 @@ pub async fn modifier_membre(
         if uid != auth.id {
             permissions::exiger(&acteur, GERER_ROLES)?;
             permissions::peut_moderer(&acteur, &cible)?;
+        } else if surnom.is_some() {
+            // Changer son propre surnom est un droit que la communauté peut retirer (sauf aux gestionnaires de rôles).
+            if acteur.base & (CHANGER_SURNOM | GERER_ROLES | ADMINISTRATEUR) == 0 && !acteur.proprietaire {
+                return Err(Erreur::interdit("Tu n'as pas le droit de changer ton surnom ici."));
+            }
         }
         if let Some(s) = &surnom {
             tx.execute(
@@ -1093,12 +1124,57 @@ pub async fn apercu_invitation(
     })?))
 }
 
+/// Ajoute quelqu'un à une communauté (à appeler dans une transaction). Renvoie la communauté telle qu'il la voit,
+/// et `true` s'il vient bien d'arriver (`false` s'il en faisait déjà partie).
+/// Refuse les bannis, les communautés pleines et ceux qui en ont déjà rejoint trop ; donne le rôle d'arrivée.
+pub fn admettre(tx: &Connection, comm: &str, uid: &str, l: &crate::config::Limites) -> Res<(DetailCommunaute, bool)> {
+    let banni: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM bannis WHERE communaute_id = ?1 AND utilisateur_id = ?2)",
+        [comm, uid],
+        |r| r.get::<_, i64>(0),
+    )? != 0;
+    if banni {
+        return Err(Erreur::interdit("Tu ne peux pas rejoindre cette communauté."));
+    }
+    if let Some(m) = permissions::info_membre(tx, comm, uid)? {
+        // Déjà membre : rien à faire.
+        return Ok((lecteurs::detail_communaute(tx, &m)?, false));
+    }
+    let rejointes: u32 = tx.query_row("SELECT COUNT(*) FROM membres WHERE utilisateur_id = ?1", [uid], |r| r.get(0))?;
+    if rejointes >= l.communautes_par_membre {
+        return Err(Erreur::conflit("Tu as rejoint trop de communautés."));
+    }
+    if lecteurs::nb_membres(tx, comm)? >= l.membres_par_communaute {
+        return Err(Erreur::conflit("Cette communauté est pleine."));
+    }
+    inserer_membre(tx, comm, uid)?;
+    journaliser(tx, comm, Some(uid), "membre_rejoint", Some(uid), "")?;
+    let m = permissions::exiger_membre(tx, comm, uid)?;
+    Ok((lecteurs::detail_communaute(tx, &m)?, true))
+}
+
+/// Écrit l'appartenance et donne le rôle d'arrivée s'il y en a un (sans aucune des vérifications d'`admettre`).
+pub(crate) fn inserer_membre(tx: &Connection, comm: &str, uid: &str) -> Res<()> {
+    tx.execute(
+        "INSERT INTO membres (communaute_id, utilisateur_id, rejoint_le) VALUES (?1,?2,?3)",
+        params![comm, uid, maintenant_ms()],
+    )
+    .map_err(|err| if est_doublon(&err) { Erreur::conflit("Déjà membre.") } else { err.into() })?;
+    tx.execute(
+        "INSERT OR IGNORE INTO membre_roles (communaute_id, utilisateur_id, role_id)
+         SELECT ?1, ?2, role_arrivee_id FROM communautes WHERE id = ?1 AND role_arrivee_id IS NOT NULL",
+        params![comm, uid],
+    )?;
+    Ok(())
+}
+
 pub async fn rejoindre(
     State(e): State<E>,
     auth: Auth,
     Ip(ip): Ip,
     Path(code): Path<String>,
 ) -> Res<Json<DetailCommunaute>> {
+    auth.humain()?;
     limite(&e, &format!("inv:{ip}"), e.cfg.limites.invitations_rejoindre)?;
     limite(&e, &format!("inv:{}", auth.id), e.cfg.limites.invitations_rejoindre)?;
     let code = normaliser_code(&code);
@@ -1106,34 +1182,11 @@ pub async fn rejoindre(
     let (detail, comm, nouveau) = e.db.transaction(|tx| {
         let (comm, _, _) = invitation_valable(tx, &code)?
             .ok_or_else(|| Erreur::invalide("Invitation invalide ou expirée."))?;
-        let banni: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM bannis WHERE communaute_id = ?1 AND utilisateur_id = ?2)",
-            [&comm, &auth.id],
-            |r| r.get::<_, i64>(0),
-        )? != 0;
-        if banni {
-            return Err(Erreur::interdit("Tu ne peux pas rejoindre cette communauté."));
+        let (detail, nouveau) = admettre(tx, &comm, &auth.id, &l)?;
+        if nouveau {
+            tx.execute("UPDATE invitations SET utilisations = utilisations + 1 WHERE code_hash = ?1", [empreinte_jeton(&code)])?;
         }
-        if let Some(m) = permissions::info_membre(tx, &comm, &auth.id)? {
-            // Déjà membre : on ne consomme pas l'invitation.
-            return Ok((lecteurs::detail_communaute(tx, &m)?, comm, false));
-        }
-        let rejointes: u32 = tx.query_row("SELECT COUNT(*) FROM membres WHERE utilisateur_id = ?1", [&auth.id], |r| r.get(0))?;
-        if rejointes >= l.communautes_par_membre {
-            return Err(Erreur::conflit("Tu as rejoint trop de communautés."));
-        }
-        if lecteurs::nb_membres(tx, &comm)? >= l.membres_par_communaute {
-            return Err(Erreur::conflit("Cette communauté est pleine."));
-        }
-        tx.execute(
-            "INSERT INTO membres (communaute_id, utilisateur_id, rejoint_le) VALUES (?1,?2,?3)",
-            params![comm, auth.id, maintenant_ms()],
-        )
-        .map_err(|err| if est_doublon(&err) { Erreur::conflit("Déjà membre.") } else { err.into() })?;
-        tx.execute("UPDATE invitations SET utilisations = utilisations + 1 WHERE code_hash = ?1", [empreinte_jeton(&code)])?;
-        journaliser(tx, &comm, Some(&auth.id), "membre_rejoint", Some(&auth.id), "")?;
-        let m = permissions::exiger_membre(tx, &comm, &auth.id)?;
-        Ok((lecteurs::detail_communaute(tx, &m)?, comm, true))
+        Ok((detail, comm, nouveau))
     })?;
     if nouveau {
         notifier_membre(&e, &comm, &auth.id);

@@ -6,11 +6,11 @@
 
 # Politique de confidentialité
 
-Version 1.
+Version 2.
 
 ## 1. Qui est responsable de tes données ?
 
-Ce serveur est géré par **[TON NOM OU CELUI DE TON ASSOCIATION]**, joignable via **[TON ADRESSE E-MAIL]**. C'est cette personne qui décide pourquoi et comment tes données sont utilisées : le RGPD l'appelle le « responsable de traitement ». Concord est un logiciel : ses auteurs n'ont accès à aucune donnée de ce serveur.
+Ce serveur est géré par **la personne qui gère ce serveur** (elle n'a pas encore indiqué son nom : demande-le-lui avant de t'inscrire), joignable via le moyen que cette personne t'a donné (aucun contact n'est encore renseigné sur le serveur). C'est cette personne qui décide pourquoi et comment tes données sont utilisées : le RGPD l'appelle le « responsable de traitement ». Concord est un logiciel : ses auteurs n'ont accès à aucune donnée de ce serveur.
 
 ## 2. Ce qui est enregistré, pourquoi, et combien de temps
 
@@ -19,6 +19,9 @@ Ce serveur est géré par **[TON NOM OU CELUI DE TON ASSOCIATION]**, joignable v
 | Ton pseudo et la date de création du compte | Te reconnaître | Jusqu'à la suppression de ton compte |
 | Ton mot de passe, **jamais en clair** : seulement une empreinte Argon2id | Te connecter | Jusqu'à la suppression de ton compte |
 | Ton statut, ton texte de statut, ton « à propos » (facultatifs) | Que les autres te reconnaissent | Jusqu'à ce que tu les effaces |
+| Ta photo de profil, ta bannière et ta couleur de profil (facultatives). Les images sont nettoyées de leurs métadonnées (position GPS, appareil…) dans l'application avant l'envoi, puis chiffrées sur le disque du serveur | Que les autres te reconnaissent | Jusqu'à ce que tu les retires ou que tu supprimes ton compte |
+| Tes contacts, tes demandes de contact et les invitations à une communauté qu'on t'adresse | Te permettre d'écrire à des personnes et de rejoindre des communautés | Contacts : jusqu'à ce que l'un de vous les retire. Demandes et invitations non traitées : 30 jours |
+| Les bots que tu crées dans une communauté (nom, description, date) | Faire fonctionner ces comptes automatiques | Jusqu'à ce que tu ou un administrateur les supprimiez |
 | Tes messages dans les salons, tes réactions, tes fichiers | Faire fonctionner les discussions | Jusqu'à ce que toi ou un modérateur les supprimiez, ou que la communauté soit supprimée |
 | Tes messages privés, chiffrés de bout en bout : le serveur ne garde que des données illisibles | Les livrer à ton correspondant | Effacés du serveur dès que l'appareil destinataire les a reçus, et au plus tard après 90 jours |
 | Les clés **publiques** de tes appareils | Permettre le chiffrement des messages privés | Tant que l'appareil est enregistré |
@@ -41,7 +44,10 @@ Il n'y a **aucune publicité**, aucun pisteur, aucun cookie, aucune analyse de t
 
 ## 4. Qui voit quoi
 
-- Les membres d'une communauté voient ton pseudo, ton statut, ton surnom et tes messages dans cette communauté.
+- Les membres d'une communauté voient ton pseudo, ton statut, ton surnom, ta photo de profil, ta bannière, ta couleur et tes messages dans cette communauté. Tes contacts voient ton profil même sans communauté en commun.
+- **La communauté officielle** (si le responsable en a activé une) accueille automatiquement chaque nouveau compte : ses membres voient donc ton profil, mais **cela ne leur donne pas le droit de t'écrire en privé ni de t'appeler** : il faut pour cela être contacts, ou partager une autre communauté. Tu peux la quitter quand tu veux.
+- N'importe qui connaissant ton pseudo **exact** (3 lettres au moins) peut te retrouver et t'envoyer une demande de contact ; il ne voit alors que ton pseudo, ni ta photo ni ton « à propos ». Tu peux refuser la demande ou bloquer la personne.
+- Les **bots** d'une communauté sont des comptes automatiques créés par ses administrateurs : ils lisent et écrivent comme un membre, selon les droits qu'on leur donne, mais ne peuvent ni t'écrire en privé ni t'appeler.
 - Les messages des salons sont chiffrés sur le disque du serveur, mais le serveur doit pouvoir les lire pour fonctionner (historique, recherche, modération) : **le responsable du serveur peut donc techniquement les lire**. Seuls les messages privés sont chiffrés de bout en bout : personne d'autre que toi et ton correspondant ne peut les lire, pas même le responsable.
 - Les fichiers envoyés dans un salon sont soumis à la même règle que les messages du salon.
 - Personne d'autre n'a accès à tes données. Elles ne sont ni vendues ni transmises.
@@ -57,7 +63,7 @@ Il n'y a **aucune publicité**, aucun pisteur, aucun cookie, aucune analyse de t
 - **Savoir ce que le serveur sait de toi, et l'emporter** : dans l'application, *Réglages → Mes données → Télécharger mes données*. Tu reçois un dossier lisible (format JSON) avec ton profil, tes communautés, tes messages, tes sessions, tes signalements… et tes messages privés gardés sur ton appareil.
 - **Corriger** : *Réglages → Mon compte → Modifier mon profil* pour ton pseudo, ton statut et ton « à propos ».
 - **Effacer** : *Réglages → Mes données → Supprimer mon compte*. C'est immédiat et définitif : ton compte, tes sessions, tes clés, tes réactions et tes messages privés en attente sont effacés. Tu choisis si tes messages de salon sont effacés ou gardés sans ton nom. Si tu possèdes une communauté, transfère-la ou supprime-la d'abord.
-- **T'opposer ou limiter un usage, retirer ton accord** : écris à **[TON ADRESSE E-MAIL]**. Retirer ton accord revient à supprimer ton compte.
+- **T'opposer ou limiter un usage, retirer ton accord** : écris à le moyen que cette personne t'a donné (aucun contact n'est encore renseigné sur le serveur). Retirer ton accord revient à supprimer ton compte.
 - Une réponse t'est donnée sous un mois au plus.
 - Si tu estimes que tes droits ne sont pas respectés, tu peux te plaindre auprès de la CNIL (cnil.fr), l'autorité de protection des données française.
 
@@ -69,7 +75,7 @@ Mots de passe protégés par Argon2id, messages et fichiers des salons chiffrés
 
 ## 8. Mineurs
 
-Il faut avoir au moins **15 ans** pour créer un compte, âge de consentement numérique en France. Si tu penses qu'un compte appartient à une personne plus jeune, écris à **[TON ADRESSE E-MAIL]** : il sera supprimé.
+Il faut avoir au moins **15 ans** pour créer un compte, âge de consentement numérique en France. Si tu penses qu'un compte appartient à une personne plus jeune, écris à le moyen que cette personne t'a donné (aucun contact n'est encore renseigné sur le serveur) : il sera supprimé.
 
 ## 9. Changements
 

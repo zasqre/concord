@@ -61,6 +61,19 @@ pub struct Auth {
     pub id: String,
     pub pseudo: String,
     pub jeton_hash: String,
+    /// `true` pour un bot : il ne peut agir que dans sa communauté (voir `humain`).
+    pub bot: bool,
+}
+
+impl Auth {
+    /// Refuse les bots : certaines actions (créer une communauté, écrire en privé, rejoindre…) sont réservées aux personnes.
+    pub fn humain(&self) -> Res<()> {
+        if self.bot {
+            Err(Erreur::interdit("Un bot ne peut pas faire ça."))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// Format attendu d'un jeton : 43 caractères base64 « URL-safe ».
@@ -76,7 +89,7 @@ pub fn verifier_session(c: &Connection, jeton: &str, session_jours: i64, session
     let hash = empreinte_jeton(jeton);
     let ligne = c
         .query_row(
-            "SELECT s.utilisateur_id, u.pseudo, s.cree_le, s.derniere_activite, s.expire_le, u.desactive
+            "SELECT s.utilisateur_id, u.pseudo, s.cree_le, s.derniere_activite, s.expire_le, u.desactive, u.est_bot
              FROM sessions s JOIN utilisateurs u ON u.id = s.utilisateur_id
              WHERE s.jeton_hash = ?1",
             [&hash],
@@ -88,26 +101,31 @@ pub fn verifier_session(c: &Connection, jeton: &str, session_jours: i64, session
                     r.get::<_, i64>(3)?,
                     r.get::<_, i64>(4)?,
                     r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((uid, pseudo, cree_le, activite, expire_le, desactive)) = ligne else { return Ok(None) };
+    let Some((uid, pseudo, cree_le, activite, expire_le, desactive, est_bot)) = ligne else { return Ok(None) };
     let maintenant = maintenant_ms();
     let jour = 24 * 3600 * 1000;
-    if desactive != 0 || maintenant >= expire_le || maintenant >= cree_le + session_max_jours * jour {
+    let bot = est_bot != 0;
+    // Le jeton d'un bot ne s'use pas avec le temps (il tourne sur un serveur sans personne devant) :
+    // on l'arrête en réinitialisant le bot ou en le supprimant.
+    let perime = !bot && (maintenant >= expire_le || maintenant >= cree_le + session_max_jours * jour);
+    if desactive != 0 || perime {
         c.execute("DELETE FROM sessions WHERE jeton_hash = ?1", [&hash])?;
         return Ok(None);
     }
     // Session glissante : on repousse l'expiration, au plus une fois par heure.
-    if maintenant - activite > 3600 * 1000 {
+    if !bot && maintenant - activite > 3600 * 1000 {
         let nouvelle = (maintenant + session_jours * jour).min(cree_le + session_max_jours * jour);
         c.execute(
             "UPDATE sessions SET derniere_activite = ?1, expire_le = ?2 WHERE jeton_hash = ?3",
             rusqlite::params![maintenant, nouvelle, &hash],
         )?;
     }
-    Ok(Some(Auth { id: uid, pseudo, jeton_hash: hash }))
+    Ok(Some(Auth { id: uid, pseudo, jeton_hash: hash, bot }))
 }
 
 impl FromRequestParts<E> for Auth {

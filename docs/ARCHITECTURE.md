@@ -29,10 +29,10 @@ Le « serveur » (backend Rust) est le programme qui héberge tout.
 | Dossier | Rôle | Tests |
 |---|---|---|
 | `protocole/` | **Le contrat** : les mêmes types Rust sont utilisés par le serveur et le cœur. Si l'un change, l'autre ne compile plus : pas de décalage silencieux. Contient aussi les limites (pseudo 3–24, mot de passe 10–128, message 4000 caractères…) et les droits (un bit par permission). | 5 |
-| `serveur/` | Le serveur : axum, SQLite, Argon2id, XChaCha20‑Poly1305. Comptes, communautés, messages, fichiers, signalements, RGPD (politique, export, suppression), code de secours, sauvegardes. | 114 |
-| `coeur/` | Le client sans interface : parle au serveur, chiffre les MP (Olm), garde clés et historique dans un stockage chiffré. Se comporte pareil sous Tauri et dans les tests. | 61 |
+| `serveur/` | Le serveur : axum, SQLite, Argon2id, XChaCha20‑Poly1305. Comptes, communautés, messages, fichiers, signalements, RGPD (politique, export, suppression), code de secours, sauvegardes, contacts, invitations adressées, images, bots, communauté officielle. | 142 |
+| `coeur/` | Le client sans interface : parle au serveur, chiffre les MP (Olm), garde clés et historique dans un stockage chiffré. Se comporte pareil sous Tauri et dans les tests. | 62 |
 | `src-tauri/` | La fine couche qui branche le cœur sur la fenêtre (une commande `concord` + des événements) et les mises à jour signées. | compile + clippy |
-| `src/` | L'interface. Elle ne voit **jamais** le jeton de session : le cœur le garde. | 26 (données, notifications) + 8 scénarios de bout en bout |
+| `src/` | L'interface. Elle ne voit **jamais** le jeton de session : le cœur le garde. | 32 (données, notifications) + 9 scénarios de bout en bout |
 
 Il n'y a pas de « workspace » Cargo : chaque dossier est un projet indépendant (le serveur doit
 pouvoir se compiler seul sur le Raspberry Pi, sans Tauri).
@@ -47,6 +47,15 @@ pouvoir se compiler seul sur le Raspberry Pi, sans Tauri).
 * **Messages privés** : le client chiffre pour chaque appareil du destinataire (et pour ses
   propres autres appareils), le serveur garde le texte chiffré dans une boîte aux lettres jusqu'à ce
   que l'appareil le récupère, puis l'efface.
+* **Personnes, contacts et invitations** : `GET /personnes?q=` (recherche), `PUT/DELETE /contacts/{id}`, `GET /contacts`,
+  `POST /communautes/{id}/inviter` (invitation adressée), `GET /invitations-recues` et son acceptation / refus. Le
+  serveur pousse `contacts_maj`, `invitations_maj` et `profil_maj` : le client recharge ce qui a changé.
+* **Photos, bannières, icônes** : `PUT/DELETE /moi/avatar`, `/moi/banniere`, `/communautes/{id}/icone` ; lecture par
+  `GET /utilisateurs/{id}/avatar|banniere` et `GET /communautes/{id}/icone` (octets bruts, mis en cache par numéro de version). Le cœur a des commandes dédiées (`image_envoyer`, `image_lire`,
+  `image_retirer`) car ces routes ne sont pas du JSON.
+* **Bots** : `GET/POST /communautes/{id}/bots`, `DELETE …/bots/{bot}`, `POST …/bots/{bot}/jeton` (voir [BOTS.md](BOTS.md)).
+* **Communauté officielle** : créée par `officielle.rs` (rôles « tout le monde », « Concordien » et « Équipe », salons d'accueil) ;
+  l'application montre l'animation de bienvenue une fois par compte et par appareil (`bienvenue.js`).
 * **Fichiers et images** : envoyés en octets bruts (`POST /salons/{id}/fichiers`), chiffrés sur le disque du
   serveur, attachés ensuite à un message. L'interface retire les métadonnées des photos avant l'envoi ; le
   cœur enregistre les fichiers reçus dans « Téléchargements » sans jamais les ouvrir.
@@ -64,8 +73,9 @@ pouvoir se compiler seul sur le Raspberry Pi, sans Tauri).
 Un membre a des **rôles**. Chaque rôle est un entier de 64 bits (un bit = un droit : voir le
 salon, envoyer, lire l'historique, réagir, gérer les messages, se connecter en vocal, parler,
 vidéo, partage d'écran, couper les autres, inviter, exclure, bannir, mettre en sourdine, gérer
-salons, rôles, la communauté, administrateur…). Un **salon** peut ajouter, pour un rôle ou une
-personne, des droits accordés ou refusés. Règles :
+salons, rôles, la communauté, joindre des fichiers, changer de surnom, gérer les bots, administrateur…). Un **salon** peut ajouter, pour un rôle ou une
+personne, des droits accordés ou refusés. Les droits d'un rôle **s'additionnent** : un rôle ne peut qu'en ajouter (la restriction se fait par
+les droits d'un salon). Les rôles se créent à volonté, à partir de modèles (Modérateur, Animateur…). Règles :
 
 1. Le propriétaire a tous les droits ; le droit « Administrateur » donne tous les autres droits.
 2. On ne peut agir que sur quelqu'un de **moins haut placé** que soi dans la hiérarchie des rôles.
@@ -90,13 +100,30 @@ personne, des droits accordés ou refusés. Règles :
   faire semblant. La vraie solution (capture native avec ScreenCaptureKit côté Rust) est dans
   IDEES.md. Les tests de bout en bout le vérifient sous Chrome, pas sous WKWebView.
 
+## Sur téléphone (iPhone)
+
+* **Même moteur** : le cœur Rust (`coeur/`) est partagé ; sur iOS, la clé locale va dans le **Trousseau** (`keyring`, `apple-native`)
+  comme sur Mac. Les modules de mise à jour et de redémarrage (`tauri-plugin-updater`, `tauri-plugin-process`) ne sont compilés
+  que pour ordinateur, et leurs droits sont dans `capabilities/default.json` (plateformes `macOS`, `windows`, `linux`) ;
+  `capabilities/mobile.json` donne seulement le nécessaire à iOS et Android.
+* **Réglages propres à iOS** : `tauri.ios.conf.json` (identifiant `com.zasqre.concord`, pas d'artefacts de mise à jour) et
+  `Info.ios.plist` (réseau local, partage de fichiers). Tauri les fusionne avec `tauri.conf.json` et `Info.plist`.
+* **Interface** : sous 700 px de large, `telephone.js` ajoute la classe `telephone` sur `<html>` et montre un seul panneau à la
+  fois : la liste (rail, salons, profil) ou la conversation (`#ecran-chat[data-panneau]`). Le panneau caché est `inert`.
+  `telephone.css` s'occupe des marges de l'encoche et de la barre d'accueil (`env(safe-area-inset-*)`), du clavier
+  (`visualViewport`), des fenêtres qui montent du bas, des zones à toucher (44 px) et du balayage depuis le bord gauche.
+  `plateforme.js` reconnaît iPhone/Mac/tactile (l'agent d'un iPhone contient « like Mac OS X »).
+* **Pas de partage d'écran** sur iPhone (`getDisplayMedia` n'existe pas dans WKWebView) : le bouton est caché.
+* **Vérification** : `tests/e2e/essai_telephone.py` (64 contrôles) joue le scénario à 402 × 874 avec un écran tactile et des
+  marges d'encoche simulées. **Pas essayé sur un vrai iPhone** : voir `docs/IPHONE.md`.
+
 ## Comment on a vérifié
 
 * **Tests Rust** : serveur (79), cœur (54), protocole (5). `cargo clippy -D warnings` sur les quatre projets.
 * **`cargo audit`** : aucune vulnérabilité connue dans les quatre projets au moment de la livraison.
 * **Tests de bout en bout** (`tests/e2e/`, Python + Playwright) : un **vrai serveur compilé**, le **vrai cœur Rust**
   derrière un petit pont HTTP, et un **vrai Chrome** par personne avec micro et caméra factices.
-  Huit scénarios : démarrage, communauté, modération, messages privés, compte, appels, RGPD, notifications
+  Dix scénarios, dont un en format iPhone (`essai_telephone`) : démarrage, communauté, modération, messages privés, compte, appels, RGPD, notifications, social
   (2 et 3 personnes, son dans les deux sens vérifié sur chaque lien, caméra décodée), puis RGPD (export, code de secours, politique, règles, signalements, fichiers) et notifications. Chaque
   scénario vérifie aussi qu'aucune erreur n'apparaît dans la console et qu'aucun « null » ou
   « undefined » n'est affiché à l'écran.

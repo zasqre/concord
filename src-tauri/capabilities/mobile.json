@@ -1,0 +1,15 @@
+{
+  "identifier": "mobile",
+  "description": "Ce que la fenêtre principale de Concord a le droit de faire sur iPhone et Android (pas de mise à jour intégrée : voir docs/IPHONE.md)",
+  "platforms": [
+    "iOS",
+    "android"
+  ],
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "notification:default"
+  ]
+}

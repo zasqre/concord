@@ -18,6 +18,11 @@ Ces points de la liste d'origine sont **faits et testés** :
 * RGPD : politique affichée et acceptée, âge minimum, export des données, suppression complète, durées de
   conservation, registre, procédure de fuite (voir [RGPD.md](RGPD.md)).
 * Version Windows : code prêt et compilant ; à publier avec `./activer-windows.sh` puis `./publier.sh`.
+* Trouver une personne et lui écrire (demande de contact), invitations adressées à une personne.
+* Photo de profil, bannière et couleur ; icône et description de communauté.
+* Rôles à volonté avec modèles, droits groupés (fichiers, surnom, bots), bots ([BOTS.md](BOTS.md)).
+* Communauté officielle d'accueil avec rôle d'arrivée et animation de bienvenue.
+* Sons d'appel et de salon vocal ; 13 thèmes, couleur d'accent, taille du texte, heure 12 h.
 
 ## Ce qu'il reste à faire avant d'inviter du monde
 
@@ -45,6 +50,16 @@ Ces points de la liste d'origine sont **faits et testés** :
 * **Lien « Se désinscrire / me faire oublier »** qui fonctionne sans être connecté (avec preuve par un autre moyen).
 * **Purge automatique des comptes inactifs** depuis N mois (avec avertissement), pour limiter la conservation.
 * **Authentification à deux facteurs** (voir plus bas) : c'est aussi une mesure de sécurité demandée par la CNIL pour les comptes d'administration.
+
+## Idées issues des communautés et des bots
+
+* **Commandes `/` et boutons dans les messages** pour les bots, et **webhooks entrants** (un site qui poste dans un salon).
+* **Catégories de salons** (regrouper, replier) et **salons réservés par rôle** plus faciles à régler (aujourd'hui : « Permissions du salon »).
+* **Rôles qui retirent** un droit (aujourd'hui les droits des rôles ne font que s'additionner ; la restriction passe par les droits d'un salon).
+* **Emojis et autocollants** propres à une communauté, **bannière de communauté**.
+* **Thème personnalisé** : choisir ses propres couleurs, et **importer / exporter** un thème.
+* **Liste d'amis plus riche** : groupes de contacts, « me contacter seulement via mes contacts » (déjà vrai pour les MP ; manque un réglage pour la recherche par pseudo).
+* **Pièces jointes dans les messages privés** (voir plus haut) : l'interface le propose déjà pour les salons, pas pour les MP.
 
 ## Sécurité en plus
 
@@ -89,4 +104,4 @@ Ces points de la liste d'origine sont **faits et testés** :
 
 * **PostgreSQL** à la place de SQLite si l'instance dépasse quelques milliers de personnes actives.
 * **Plusieurs serveurs** qui se parlent (fédération, façon Matrix) : un gros chantier, à décider tôt.
-* **Application mobile** (Tauri sait cibler iOS et Android ; l'interface demande une version tactile).
+* **Application mobile** : la version **iPhone** est prête à installer (voir `docs/IPHONE.md`, `bash iphone.sh`). Reste Android (même interface, projet à créer avec `tauri android init`), TestFlight/App Store (compte Apple payant) et les notifications appli fermée.

@@ -1,5 +1,6 @@
 // La barre latérale d'une communauté : son nom (avec le menu), la liste des salons texte et vocaux.
 
+import { peutInviter } from "./invitations.js";
 import { $, el, avatar, toast } from "./outils.js";
 import { iconeEl } from "./icones.js";
 import * as D from "./donnees.js";
@@ -67,7 +68,7 @@ function ligneSalonVocal(salon, i) {
     participants.length
       ? el("div", { classe: "vocal-participants" }, ...participants.map((p) =>
           el("div", { classe: "vocal-participant", "data-uid": p.utilisateur_id },
-            avatar(p.pseudo, 22), el("span", { texte: D.nomAffiche(p.utilisateur_id, p.pseudo) }),
+            avatar(p.pseudo, 22, p.utilisateur_id), el("span", { texte: D.nomAffiche(p.utilisateur_id, p.pseudo) }),
             p.sourd ? iconeEl("casque_barre") : p.muet || p.muet_force ? iconeEl("micro_barre") : null)))
       : null
   );
@@ -107,7 +108,7 @@ function ouvrirMenu() {
   const proprio = c.proprietaire_id === etat.moi.id;
   const admin = D.peut(c.mes_permissions, droitsAdmin) || proprio;
   m.replaceChildren(
-    D.peut(c.mes_permissions, PERMS.CREER_INVITATION) ? item("utilisateurs", "Inviter des personnes", () => crochets.inviter()) : null,
+    peutInviter(c) ? item("utilisateurs", "Inviter des personnes", () => crochets.inviter()) : null,
     admin ? item("engrenage", nbSignalements(c) ? `Paramètres de la communauté (${nbSignalements(c)} signalement${nbSignalements(c) > 1 ? "s" : ""})` : "Paramètres de la communauté", () => crochets.ouvrirAdmin(nbSignalements(c) ? "signalements" : "general")) : null,
     c.regles ? item("info", "Règles de la communauté", () => crochets.ouvrirRegles(c)) : null,
     D.peut(c.mes_permissions, PERMS.GERER_SALONS) ? item("plus", "Créer un salon", () => { $("#bouton-nouveau-salon").click(); }) : null,
