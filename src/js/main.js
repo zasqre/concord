@@ -1,24 +1,46 @@
-// Chef d'orchestre : démarrage, écrans, rideau avec le logo, réglages.
+// Chef d'orchestre : démarrage, écrans, rideau avec le logo, réglages, connexion et déconnexion.
 
 import { $, el, attendre, duree, animationsReduites, injecterLogos, toast } from "./outils.js";
 import { injecterIcones } from "./icones.js";
-import { charger, sauvegarder, dossierDonnees, dansTauri } from "./stockage.js";
-import { THEMES, themeActuel, appliquerTheme, changerTheme, construireThemes } from "./themes.js";
-import { verifier, initMiseAJour, versionApp, disponibleDansCetteAppli } from "./miseajour.js";
-import { etat, chargerSalons, afficherProfil, afficherSalons, afficherMessages, afficherMembres, envoyer, creerSalon } from "./chat.js";
+import { dansTauri } from "./stockage.js";
+import { THEMES, appliquerTheme, changerTheme, construireThemes } from "./themes.js";
+import { initMiseAJour, versionApp, disponibleDansCetteAppli } from "./miseajour.js";
+import * as D from "./donnees.js";
+import * as A from "./actions.js";
+import { cmd, phrase, reseauDisponible } from "./reseau.js";
+import { initConnexion, montrerEcranConnexion } from "./connexion.js";
+import { etat, initChat, afficherMessages, envoyer, definirCitation, crochets, majBoutonEnvoyer } from "./chat.js";
+import * as F from "./fichiers.js";
+import { initRail, afficherRail } from "./rail.js";
+import { initSalons, afficherSalons } from "./salons.js";
+import { initAdmin } from "./admin.js";
+import { initRgpd, verifierPolitique, ouvrirRegles } from "./rgpd.js";
+import { initFichiers } from "./fichiers.js";
+import { initSignalements } from "./signalements.js";
+import { initNotifications } from "./notifications.js";
+import { initMembres, afficherMembres } from "./membres.js";
+import { initFil, fermerFil } from "./fil.js";
+import { initRecherche, rechercheOuverte, fermerRecherche } from "./recherche.js";
+import { initProfil, appliquerProfil, ouvrirProfil, profilOuvert, fermerProfil } from "./profil.js";
+import { initParametres, fermerReglages, reglagesOuverts } from "./parametres.js";
+import { initMp, chargerConversations, afficherVue } from "./mp.js";
+import { initAppel } from "./appel.js";
+import { modaleOuverte, fermerToutesModales } from "./modale.js";
+import { prefs, chargerPrefs, enregistrerPrefs } from "./reglages.js";
 
 const racine = document.documentElement;
-const reglages = { theme: "ivoire", animations: true, pseudo: "" };
 
 /* =========================================================
-   Réglages (thème, animations, pseudo retenu)
+   Réglages (thème, animations, affichage) : voir reglages.js et parametres.js
    ========================================================= */
-const enregistrerReglages = () =>
-  sauvegarder("reglages", { theme: themeActuel(), animations: reglages.animations, pseudo: etat.pseudo || "" });
-
 function appliquerAnimations(actives) {
-  reglages.animations = actives;
+  prefs.animations = actives;
   racine.classList.toggle("sans-anim", !actives);
+}
+
+function appliquerCompact(actif) {
+  prefs.compact = actif;
+  racine.classList.toggle("compact", actif);
 }
 
 async function choisirTheme(id, origine) {
@@ -26,7 +48,7 @@ async function choisirTheme(id, origine) {
     ? $("#logo-barre")
     : [...document.querySelectorAll("#ecran-connexion .logo")].find((l) => l.offsetWidth > 0);
   await changerTheme(id, logoVisible ?? origine);
-  enregistrerReglages();
+  enregistrerPrefs();
 }
 
 /* =========================================================
@@ -53,12 +75,16 @@ async function rideauCacher() {
   rideau.getAnimations().forEach((a) => a.cancel());
 }
 
-// Passage d'un écran à l'autre, caché derrière le rideau.
+// Passage d'un écran à l'autre, caché derrière le rideau. Si le changement échoue, le rideau se lève quand même
+// et l'erreur est renvoyée à l'appelant (qui peut l'afficher).
 async function passer(changement) {
   await rideauMontrer("passage");
-  await changement();
-  await attendre(duree(700));
-  await rideauCacher();
+  try {
+    await changement();
+    await attendre(duree(700));
+  } finally {
+    await rideauCacher();
+  }
 }
 
 /* =========================================================
@@ -71,128 +97,89 @@ function animerEntree(ecran) {
   setTimeout(() => ecran.classList.remove("entree"), 1500);
 }
 
-function montrerConnexion() {
+function montrerConnexion(message = "") {
   $("#ecran-chat").hidden = true;
   $("#ecran-connexion").hidden = false;
   animerEntree($(".carte-connexion"));
-  $("#pseudo").value = "";
-  $("#erreur-connexion").hidden = true;
-  setTimeout(() => $("#pseudo").focus(), 400);
+  montrerEcranConnexion({ message, serveur: prefs.serveur, pseudo: prefs.pseudo });
 }
 
-async function montrerChat(pseudo) {
-  etat.pseudo = pseudo;
-  await chargerSalons();
+async function montrerChat(r) {
+  await A.ouvrirSession(r);
+  prefs.serveur = r.adresse;
+  prefs.pseudo = r.moi.pseudo;
+  enregistrerPrefs();
   $("#ecran-connexion").hidden = true;
   $("#ecran-chat").hidden = false;
-  afficherProfil();
+  $("#fil").hidden = true;
+  $("#ecran-chat").classList.remove("avec-fil");
+  definirCitation(null);
+  afficherVue();
+  appliquerProfil();
+  afficherRail();
   afficherSalons(true);
-  afficherMessages("salon");
+  const premiere = etat.communautes[0];
+  if (premiere) await A.choisirCommunaute(premiere.id).catch((e) => toast(phrase(e)));
+  else afficherMessages("salon");
   afficherMembres();
   animerEntree($("#ecran-chat"));
-  enregistrerReglages();
+  chargerConversations().catch(() => {});
   setTimeout(() => $("#texte-message").focus(), 500);
+  // Politique modifiée depuis ta dernière visite ? Elle doit être relue et acceptée (sans bloquer l'affichage).
+  verifierPolitique({ deconnecter }).catch(() => {});
 }
 
 /* =========================================================
-   Réglages : fenêtre
+   Déconnexion
    ========================================================= */
-async function ouvrirReglages() {
-  const voile = $("#voile");
-  const v = await versionApp();
-  $("#texte-version").textContent = v ? `Tu utilises Concord ${v}.` : "Mode test dans le navigateur (hors application).";
-  $("#option-animations").checked = reglages.animations;
-  $("#etat-maj").textContent = "";
-  $("#dossier-donnees").textContent = await dossierDonnees();
-  voile.hidden = false;
-  voile.classList.remove("sortie");
-  voile.classList.add("entree");
-}
-
-async function fermerReglages() {
-  const voile = $("#voile");
-  if (voile.hidden) return;
-  voile.classList.remove("entree");
-  voile.classList.add("sortie");
-  await attendre(duree(230));
-  voile.hidden = true;
-  voile.classList.remove("sortie");
-}
-
-async function rechercherMiseAJour() {
-  const etatTexte = $("#etat-maj");
-  etatTexte.textContent = "Recherche…";
-  const r = await verifier();
-  if (r.etat === "indisponible") etatTexte.textContent = "Disponible seulement dans l'application installée.";
-  else if (r.etat === "a-jour") etatTexte.textContent = "Tu as la dernière version ✓";
-  else if (r.etat === "disponible") etatTexte.textContent = `La version ${r.version} est disponible !`;
-  else etatTexte.textContent = `Impossible de vérifier : ${r.message}`;
+let deconnexionEnCours = false;
+async function deconnecter({ message = "" } = {}) {
+  if (deconnexionEnCours || $("#ecran-chat").hidden) return;
+  deconnexionEnCours = true;
+  try {
+    await fermerReglages();
+    fermerToutesModales();
+    fermerProfil(false);
+    fermerRecherche(false);
+    F.vider();
+    F.viderCache();
+    await cmd("deconnecter").catch(() => {}); // même si le serveur ne répond pas, on oublie la session ici
+    await passer(async () => {
+      D.reinitialiser();
+      montrerConnexion(message);
+    });
+  } finally {
+    deconnexionEnCours = false;
+  }
 }
 
 /* =========================================================
    Branchement des événements
    ========================================================= */
 function brancherEvenements() {
-  // Connexion
-  $("#form-connexion").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const pseudo = $("#pseudo").value.trim();
-    if (!pseudo) {
-      $("#erreur-connexion").hidden = false;
-      $("#pseudo").animate(
-        [{ transform: "translateX(0)" }, { transform: "translateX(-8px)" }, { transform: "translateX(8px)" }, { transform: "translateX(-5px)" }, { transform: "translateX(0)" }],
-        { duration: duree(350) }
-      );
-      return;
-    }
-    $("#erreur-connexion").hidden = true;
-    await passer(() => montrerChat(pseudo));
-  });
-  $("#pseudo").addEventListener("input", () => ($("#erreur-connexion").hidden = true));
-
-  // Envoi de message
+  // Envoi de message (salon ou message privé)
   const champ = $("#texte-message");
   const bouton = $("#bouton-envoyer");
-  champ.addEventListener("input", () => (bouton.disabled = champ.value.trim() === ""));
-  $("#form-message").addEventListener("submit", (e) => {
+  $("#form-message").addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (envoyer(champ.value)) {
-      champ.value = "";
-      bouton.disabled = true;
+    const texte = champ.value;
+    const avecFichiers = etat.vue === "communaute" && F.pretes().length > 0;
+    if ((texte.trim() === "" && !avecFichiers) || champ.disabled) return;
+    if (etat.vue === "communaute" && F.enCours()) { toast("Un fichier est encore en cours d'envoi."); return; }
+    champ.value = "";
+    bouton.disabled = true;
+    const ok = etat.vue === "mp" ? await crochets.envoyerMp(texte) : await envoyer(texte);
+    if (!ok) {
+      // L'envoi a échoué : on rend le texte à la personne (sauf si elle a déjà recommencé à écrire).
+      if (champ.value === "") champ.value = texte;
+      majBoutonEnvoyer();
+    } else {
       bouton.classList.remove("envol");
       void bouton.offsetWidth;
       bouton.classList.add("envol");
     }
     champ.focus();
   });
-
-  // Nouveau salon
-  const form = $("#form-salon");
-  const plus = $("#bouton-nouveau-salon");
-  const basculerFormSalon = (ouvrir) => {
-    form.classList.toggle("ouvert", ouvrir);
-    plus.setAttribute("aria-expanded", String(ouvrir));
-    if (ouvrir) setTimeout(() => $("#nom-salon").focus(), 120);
-  };
-  plus.addEventListener("click", () => basculerFormSalon(!form.classList.contains("ouvert")));
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const r = creerSalon($("#nom-salon").value);
-    if (!r) return;
-    $("#nom-salon").value = "";
-    basculerFormSalon(false);
-    toast(r.existait ? `Le salon #${r.nom} existe déjà, on y va !` : `Salon #${r.nom} créé`);
-  });
-
-  // Membres (fenêtre flottante)
-  const pile = $("#bouton-membres");
-  const pop = $("#popover-membres");
-  const basculerMembres = (ouvrir) => {
-    pop.hidden = !ouvrir;
-    pile.setAttribute("aria-expanded", String(ouvrir));
-  };
-  pile.addEventListener("click", (e) => { e.stopPropagation(); basculerMembres(pop.hidden); });
-  document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target)) basculerMembres(false); });
 
   // Logo de la barre : petit tour sur lui-même
   $("#logo-barre").addEventListener("click", (e) => {
@@ -203,31 +190,53 @@ function brancherEvenements() {
     );
   });
 
-  // Réglages
-  $("#bouton-reglages").addEventListener("click", ouvrirReglages);
-  $("#fermer-reglages").addEventListener("click", fermerReglages);
-  $("#voile").addEventListener("mousedown", (e) => { if (e.target.id === "voile") fermerReglages(); });
-  $("#option-animations").addEventListener("change", (e) => { appliquerAnimations(e.target.checked); enregistrerReglages(); });
-  $("#bouton-verifier").addEventListener("click", rechercherMiseAJour);
-  $("#bouton-deconnexion").addEventListener("click", async () => {
-    await fermerReglages();
-    etat.pseudo = "";
-    await enregistrerReglages();
-    await passer(async () => montrerConnexion());
+  // Échap : ferme ce qui est ouvert, du plus « devant » au plus « derrière »
+  // (les fenêtres, la liste des réactions, les membres et le formulaire de salon se gèrent eux-mêmes).
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || modaleOuverte()) return;
+    if (rechercheOuverte()) fermerRecherche();
+    else if (reglagesOuverts()) fermerReglages();
+    else if (profilOuvert()) fermerProfil();
+    else if (etat.filId && $("#fil").contains(document.activeElement)) fermerFil();
   });
 
-  // Clavier
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    if (!$("#voile").hidden) fermerReglages();
-    else if (!pop.hidden) basculerMembres(false);
-    else if (form.classList.contains("ouvert")) basculerFormSalon(false);
+  // Indicateur de connexion en direct
+  D.abonner("connexion", () => {
+    const pastille = $("#statut-reseau");
+    pastille.hidden = etat.enLigne;
   });
+
+  // Ce que dit le serveur et qui change l'écran
+  D.abonner("session-terminee", () => deconnecter({ message: "Ta session s'est terminée. Connecte-toi à nouveau." }));
+  D.abonner("fermeture", (d) => { if (d?.raison) toast(d.raison); });
+  const apresDepart = () => {
+    if (etat.vue !== "communaute" || etat.commId) return;
+    const suivante = etat.communautes[0];
+    if (suivante) A.essayer(() => A.choisirCommunaute(suivante.id));
+    else { afficherSalons(false); afficherMessages("salon"); }
+  };
+  D.abonner("exclu", (c, raison) => {
+    toast(c ? `Tu n'es plus dans « ${c.nom} »${raison ? ` : ${raison}` : "."}` : "Tu as été retiré d'une communauté.", 5000);
+    apresDepart();
+  });
+  D.abonner("communaute-supprimee", () => { toast("Cette communauté a été supprimée.", 4500); apresDepart(); });
 }
 
 /* =========================================================
    Démarrage
    ========================================================= */
+async function reprendreSession() {
+  let session = null;
+  try { session = await cmd("session_enregistree"); } catch { /* pas de session */ }
+  if (!session) return { ecran: "connexion" };
+  try {
+    return { ecran: "chat", r: await cmd("reprendre") };
+  } catch (e) {
+    const expiree = e?.statut === 401 || e?.genre === "non_connecte";
+    return { ecran: "connexion", message: expiree ? "Ta session a expiré. Connecte-toi à nouveau." : `${phrase(e)} Vérifie que le serveur est démarré.`, serveur: session.adresse };
+  }
+}
+
 async function demarrer() {
   if (/Mac/i.test(navigator.userAgent)) racine.classList.add("mac"); // barre de titre transparente
 
@@ -235,26 +244,53 @@ async function demarrer() {
   injecterLogos();
   construireMot();
 
-  const sauve = (await charger("reglages")) ?? {};
-  if (typeof sauve.animations === "boolean") appliquerAnimations(sauve.animations);
-  appliquerTheme(typeof sauve.theme === "string" ? sauve.theme : "ivoire");
+  await chargerPrefs();
+  appliquerAnimations(prefs.animations);
+  appliquerCompact(prefs.compact);
+  appliquerTheme(prefs.theme);
 
   construireThemes($("#themes"), "carte", (id, bouton) => choisirTheme(id, bouton));
   construireThemes($("#themes-rapides"), "point", (id, bouton) => choisirTheme(id, bouton));
   brancherEvenements();
-  initMiseAJour();
+  initChat();
+  initFichiers();
+  initSignalements();
+  initRgpd();
+  initNotifications();
+  crochets.ouvrirRegles = ouvrirRegles;
+  initFil();
+  initRecherche();
+  initProfil();
+  initRail();
+  initSalons();
+  initAdmin();
+  initMembres();
+  initMp();
+  initAppel();
+  initConnexion({
+    quandConnecte: (r) => passer(() => montrerChat(r)),
+    dernierServeur: prefs.serveur,
+    dernierPseudo: prefs.pseudo,
+  });
+  initParametres({ appliquerAnimations, appliquerCompact, deconnecter, ouvrirProfil });
+  initMiseAJour(() => prefs.majDemarrage);
+  if (reseauDisponible) await A.brancherFlux(); // écoute les événements du serveur avant toute connexion
 
   versionApp().then((v) => ($("#pastille-version").textContent = v ? `v${v}` : "test"));
 
-  // Introduction : le logo se dessine, puis on révèle l'écran qui convient.
-  await attendre(animationsReduites() ? 350 : 2300);
-  const pseudo = typeof sauve.pseudo === "string" ? sauve.pseudo.trim() : "";
-  if (pseudo) await montrerChat(pseudo);
-  else montrerConnexion();
+  // Introduction : le logo se dessine pendant qu'on regarde si une session est déjà ouverte.
+  const [debut] = await Promise.all([reseauDisponible ? reprendreSession() : { ecran: "connexion" }, attendre(animationsReduites() ? 350 : 2300)]);
+  if (debut.ecran === "chat") {
+    try { await montrerChat(debut.r); }
+    catch (e) { montrerConnexion(phrase(e)); }
+  } else {
+    if (debut.serveur) prefs.serveur = debut.serveur;
+    montrerConnexion(debut.message ?? "");
+  }
   await rideauCacher();
 }
 
 demarrer();
 
-// Utile pour les essais dans la console du navigateur.
-window.concord = { etat, themes: THEMES, dansTauri, disponibleDansCetteAppli };
+// Utile pour les essais dans la console du navigateur (jamais de mot de passe ni de jeton ici : le cœur Rust les garde).
+window.concord = { etat, prefs, themes: THEMES, dansTauri, disponibleDansCetteAppli };

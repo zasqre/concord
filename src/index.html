@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/themes.css">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/ecrans.css">
+  <link rel="stylesheet" href="css/serveur.css">
+  <link rel="stylesheet" href="css/donnees.css">
   <link rel="stylesheet" href="css/animations.css">
 </head>
 <body>
@@ -43,16 +46,56 @@
 
       <form id="form-connexion" class="carte-connexion" autocomplete="off" novalidate>
         <div class="logo logo-grand" data-logo></div>
-        <h1>Choisis ton pseudo</h1>
-        <p class="doux">Il s'affichera à côté de tes messages.</p>
+        <h1 id="connexion-titre">Content de te revoir</h1>
+        <p class="doux" id="connexion-sous-titre">Connecte-toi à ton serveur Concord.</p>
+
+        <div class="mode-connexion" role="tablist" aria-label="Que veux-tu faire ?">
+          <button type="button" role="tab" id="mode-connexion" aria-selected="true">Se connecter</button>
+          <button type="button" role="tab" id="mode-inscription" aria-selected="false">Créer un compte</button>
+        </div>
+
+        <label class="champ-etiquette" for="adresse">Adresse du serveur</label>
+        <input id="adresse" class="champ" type="text" placeholder="https://concord.exemple.fr" spellcheck="false" autocapitalize="off" autocorrect="off">
+        <p id="info-serveur" class="info-serveur" hidden></p>
 
         <label class="champ-etiquette" for="pseudo">Pseudo</label>
-        <input id="pseudo" class="champ" type="text" maxlength="20" placeholder="ex : Alex" spellcheck="false">
-        <p id="erreur-connexion" class="erreur" hidden>Le pseudo ne peut pas être vide.</p>
+        <input id="pseudo" class="champ" type="text" maxlength="24" placeholder="ex : Alex" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="username">
+
+        <label class="champ-etiquette" for="mdp">Mot de passe</label>
+        <div class="champ-mdp">
+          <input id="mdp" class="champ" type="password" maxlength="128" autocomplete="current-password" spellcheck="false">
+          <button type="button" class="bouton-rond petit" id="voir-mdp" aria-label="Afficher le mot de passe" aria-pressed="false">
+            <span class="ico" data-icone="oeil"></span>
+          </button>
+        </div>
+        <p id="aide-mdp" class="doux petit-texte" hidden>10 caractères au minimum. Une phrase de passe est plus solide qu'un mot compliqué.</p>
+
+        <div id="champ-code" hidden>
+          <label class="champ-etiquette" for="code-invitation" id="etiquette-code">Code d'invitation</label>
+          <input id="code-invitation" class="champ" type="text" maxlength="64" spellcheck="false" autocapitalize="off" autocorrect="off">
+          <p id="aide-code" class="doux petit-texte"></p>
+        </div>
+
+        <div id="champ-inscription" class="cases-inscription" hidden>
+          <label class="case">
+            <input type="checkbox" id="case-age">
+            <span class="case-boite" aria-hidden="true"></span>
+            <span>J'ai au moins <span id="age-minimum">15</span> ans.</span>
+          </label>
+          <label class="case">
+            <input type="checkbox" id="case-politique">
+            <span class="case-boite" aria-hidden="true"></span>
+            <span>J'ai lu la <button type="button" class="lien" id="lire-politique">politique de confidentialité</button> et je l'accepte.</span>
+          </label>
+        </div>
+
+        <p id="erreur-connexion" class="erreur" role="alert" hidden></p>
 
         <button type="submit" class="bouton bouton-plein" id="bouton-entrer">
-          <span>Entrer</span><span class="ico" data-icone="fleche"></span>
+          <span id="texte-entrer">Se connecter</span><span class="ico" data-icone="fleche"></span>
         </button>
+
+        <button type="button" class="lien lien-centre" id="mdp-oublie" hidden>Mot de passe oublié ?</button>
 
         <div class="themes-rapides">
           <span class="etiquette">Apparence</span>
@@ -64,6 +107,19 @@
     <!-- ===== ÉCRAN DE CHAT ===== -->
     <section id="ecran-chat" class="ecran ecran-chat" hidden>
 
+      <!-- Colonne des communautés (à l'extrême gauche) -->
+      <nav class="rail" aria-label="Communautés">
+        <button type="button" class="rail-bouton rail-mp" id="rail-mp" title="Messages privés" aria-label="Messages privés">
+          <span class="ico" data-icone="enveloppe"></span>
+          <span class="rail-pastille" id="rail-mp-pastille" hidden></span>
+        </button>
+        <span class="rail-separateur" aria-hidden="true"></span>
+        <div class="rail-liste" id="rail-liste"></div>
+        <button type="button" class="rail-bouton rail-ajout" id="rail-ajout" title="Créer ou rejoindre une communauté" aria-label="Créer ou rejoindre une communauté">
+          <span class="ico" data-icone="plus"></span>
+        </button>
+      </nav>
+
       <aside class="barre">
         <header class="marque">
           <div class="logo logo-petit" id="logo-barre" data-logo></div>
@@ -73,26 +129,72 @@
           </div>
         </header>
 
-        <div class="titre-section">
-          <span>Salons</span>
-          <button type="button" class="bouton-rond petit" id="bouton-nouveau-salon" aria-label="Créer un salon" aria-expanded="false">
-            <span class="ico" data-icone="plus"></span>
+        <button type="button" class="recherche-bouton" id="bouton-recherche" aria-haspopup="dialog">
+          <span class="ico" data-icone="recherche"></span>
+          <span>Rechercher</span>
+          <kbd id="raccourci-recherche">⌘K</kbd>
+        </button>
+
+        <!-- Vue « communauté » -->
+        <div class="panneau-barre" id="panneau-communaute">
+          <button type="button" class="comm-entete" id="comm-entete" aria-haspopup="menu" aria-expanded="false">
+            <span class="comm-nom" id="comm-nom"></span>
+            <span class="ico" data-icone="chevron"></span>
+          </button>
+          <div class="menu-flottant" id="comm-menu" role="menu" hidden></div>
+
+          <div class="titre-section">
+            <span>Salons</span>
+            <button type="button" class="bouton-rond petit" id="bouton-nouveau-salon" aria-label="Créer un salon" aria-expanded="false" hidden>
+              <span class="ico" data-icone="plus"></span>
+            </button>
+          </div>
+          <form id="form-salon" class="nouveau-salon" autocomplete="off">
+            <input id="nom-salon" class="champ" type="text" maxlength="32" placeholder="nom-du-salon" spellcheck="false" aria-label="Nom du nouveau salon">
+            <select id="genre-salon" class="champ" aria-label="Type de salon">
+              <option value="texte">Texte</option>
+              <option value="vocal">Vocal</option>
+            </select>
+            <button type="submit" class="bouton petit">Créer</button>
+          </form>
+          <nav id="liste-salons" class="liste-salons" aria-label="Salons"></nav>
+        </div>
+
+        <!-- Vue « messages privés » -->
+        <div class="panneau-barre" id="panneau-mp" hidden>
+          <div class="titre-section"><span>Messages privés</span></div>
+          <p class="doux petit-texte mp-aide">Pour écrire à quelqu'un, ouvre la liste des membres d'une communauté et clique sur son nom.</p>
+          <nav id="liste-mp" class="liste-salons" aria-label="Conversations privées"></nav>
+        </div>
+
+        <!-- Appel en cours -->
+        <div class="barre-vocale" id="barre-vocale" hidden>
+          <button type="button" class="barre-vocale-info" id="barre-vocale-info" aria-label="Revenir à l'appel">
+            <span class="barre-vocale-point" aria-hidden="true"></span>
+            <span class="barre-vocale-texte">
+              <strong id="barre-vocale-titre">Vocal connecté</strong>
+              <span class="doux" id="barre-vocale-sous"></span>
+            </span>
+          </button>
+          <button type="button" class="bouton-rond petit danger-survol" id="barre-vocale-quitter" aria-label="Quitter l'appel" title="Quitter l'appel">
+            <span class="ico" data-icone="raccrocher"></span>
           </button>
         </div>
 
-        <form id="form-salon" class="nouveau-salon" autocomplete="off">
-          <input id="nom-salon" class="champ" type="text" maxlength="24" placeholder="nom-du-salon" spellcheck="false" aria-label="Nom du nouveau salon">
-          <button type="submit" class="bouton petit">Créer</button>
-        </form>
-
-        <nav id="liste-salons" class="liste-salons" aria-label="Salons"></nav>
-
         <footer class="profil">
-          <div id="profil-avatar"></div>
-          <div class="profil-infos">
-            <strong id="profil-nom"></strong>
-            <span class="en-ligne">En ligne</span>
-          </div>
+          <button type="button" class="profil-bouton" id="bouton-profil" aria-haspopup="dialog" aria-expanded="false" aria-label="Mon profil et mon statut">
+            <span class="profil-avatar">
+              <span id="profil-avatar"></span>
+              <span class="point-statut sur-avatar" id="profil-point" data-statut="en-ligne"></span>
+            </span>
+            <span class="profil-infos">
+              <strong id="profil-nom"></strong>
+              <span class="profil-statut" id="profil-statut">
+                <span class="point-statut" data-statut="en-ligne"></span>
+                <span id="profil-statut-texte">En ligne</span>
+              </span>
+            </span>
+          </button>
           <button type="button" class="bouton-rond" id="bouton-reglages" aria-label="Ouvrir les réglages">
             <span class="ico" data-icone="reglages"></span>
           </button>
@@ -102,7 +204,7 @@
       <section class="principal">
         <header class="entete">
           <div class="entete-titre">
-            <h2><span class="hash" aria-hidden="true">#</span><span id="titre-salon"></span></h2>
+            <h2><span class="hash" aria-hidden="true" id="entete-symbole">#</span><span id="titre-salon"></span></h2>
             <p id="sous-titre-salon" class="doux"></p>
           </div>
           <div class="entete-droite">
@@ -111,26 +213,70 @@
               <span class="ico" data-icone="telecharger"></span>
               <span id="bouton-maj-texte">Mise à jour</span>
             </button>
+            <span class="statut-reseau" id="statut-reseau" hidden role="status">Reconnexion…</span>
+            <button type="button" class="bouton-rond" id="bouton-securite" aria-label="Code de sécurité" title="Vérifier le chiffrement" hidden>
+              <span class="ico" data-icone="cadenas"></span>
+            </button>
+            <button type="button" class="bouton-rond" id="bouton-appel-mp" aria-label="Appeler" title="Appeler" hidden>
+              <span class="ico" data-icone="telephone"></span>
+            </button>
+            <button type="button" class="bouton-rond" id="bouton-video-mp" aria-label="Appel vidéo" title="Appel vidéo" hidden>
+              <span class="ico" data-icone="camera"></span>
+            </button>
             <button type="button" class="pile-avatars" id="bouton-membres" aria-label="Voir les membres" aria-expanded="false"></button>
           </div>
           <div id="popover-membres" class="popover" hidden>
-            <h3>Membres</h3>
+            <h3 id="titre-membres">Membres</h3>
             <ul id="liste-membres"></ul>
           </div>
         </header>
 
         <div id="messages" class="messages" aria-live="polite"></div>
 
+        <p id="ligne-frappe" class="ligne-frappe" aria-live="polite"></p>
+
+        <div id="citation" class="citation" hidden>
+          <span class="ico" data-icone="repondre"></span>
+          <span id="citation-texte" class="citation-texte"></span>
+          <button type="button" class="bouton-rond petit" id="citation-annuler" aria-label="Annuler la réponse">
+            <span class="ico" data-icone="croix"></span>
+          </button>
+        </div>
+
+        <div id="bandeau-regles" class="bandeau-regles" hidden>
+          <span class="ico" data-icone="info"></span>
+          <span id="bandeau-regles-texte">Cette communauté a des règles. Lis-les pour pouvoir écrire.</span>
+          <button type="button" class="bouton petit" id="bandeau-regles-bouton">Lire les règles</button>
+        </div>
+
+        <div id="pieces-jointes" class="pieces-jointes" hidden aria-label="Fichiers à envoyer"></div>
+
         <form id="form-message" class="saisie" autocomplete="off">
-          <input id="texte-message" type="text" placeholder="Écrire un message…" spellcheck="true">
+          <button type="button" id="bouton-joindre" class="joindre" aria-label="Joindre un fichier" title="Joindre un fichier">
+            <span class="ico" data-icone="trombone"></span>
+          </button>
+          <input id="fichier-a-joindre" type="file" multiple hidden>
+          <input id="texte-message" type="text" placeholder="Écrire un message…" spellcheck="true" maxlength="4000">
           <button type="submit" id="bouton-envoyer" class="envoyer" aria-label="Envoyer" disabled>
             <span class="ico" data-icone="envoyer"></span>
           </button>
         </form>
+
+        <!-- Appel : s'affiche par-dessus les messages -->
+        <div id="appel" class="appel" hidden></div>
       </section>
+
+      <!-- Fil de discussion : rempli par js/fil.js -->
+      <aside id="fil" class="fil" hidden aria-label="Fil de discussion"></aside>
 
     </section>
   </main>
+
+  <!-- Liste de réactions (s'ouvre au survol d'un message) -->
+  <div id="picker-reactions" class="picker" role="menu" aria-label="Réagir" hidden></div>
+
+  <!-- Profil et statut (s'ouvre depuis le bas de la barre latérale) -->
+  <div id="popover-profil" class="panneau carte-profil" role="dialog" aria-label="Mon profil et mon statut" hidden></div>
 
   <!-- ===== CARTE DE MISE À JOUR (avec le logo) ===== -->
   <aside id="maj" class="maj panneau" data-etat="dispo" hidden aria-live="polite">
@@ -152,56 +298,262 @@
     </div>
   </aside>
 
-  <!-- ===== RÉGLAGES ===== -->
+  <!-- ===== RÉGLAGES (quatre pages) ===== -->
   <div id="voile" class="voile" hidden>
-    <section class="modale panneau" role="dialog" aria-modal="true" aria-labelledby="titre-reglages">
-      <header class="modale-tete">
+    <section class="modale reglages panneau" role="dialog" aria-modal="true" aria-labelledby="titre-reglages">
+
+      <nav class="reglages-menu" aria-label="Pages des réglages">
         <h2 id="titre-reglages">Réglages</h2>
-        <button type="button" class="bouton-rond" id="fermer-reglages" aria-label="Fermer">
+        <div class="reglages-onglets" role="tablist" aria-orientation="vertical">
+          <button type="button" role="tab" class="onglet" id="onglet-compte" data-page="compte" aria-controls="page-compte" aria-selected="true">
+            <span class="ico" data-icone="utilisateur"></span><span>Mon compte</span>
+          </button>
+          <button type="button" role="tab" class="onglet" id="onglet-donnees" data-page="donnees" aria-controls="page-donnees" aria-selected="false" tabindex="-1">
+            <span class="ico" data-icone="bouclier"></span><span>Mes données</span>
+          </button>
+          <button type="button" role="tab" class="onglet" id="onglet-apparence" data-page="apparence" aria-controls="page-apparence" aria-selected="false" tabindex="-1">
+            <span class="ico" data-icone="palette"></span><span>Apparence</span>
+          </button>
+          <button type="button" role="tab" class="onglet" id="onglet-notifications" data-page="notifications" aria-controls="page-notifications" aria-selected="false" tabindex="-1">
+            <span class="ico" data-icone="cloche"></span><span>Notifications</span>
+          </button>
+          <button type="button" role="tab" class="onglet" id="onglet-audio" data-page="audio" aria-controls="page-audio" aria-selected="false" tabindex="-1">
+            <span class="ico" data-icone="micro"></span><span>Audio et vidéo</span>
+          </button>
+          <button type="button" role="tab" class="onglet" id="onglet-maj" data-page="maj" aria-controls="page-maj" aria-selected="false" tabindex="-1">
+            <span class="ico" data-icone="actualiser"></span><span>Mises à jour</span>
+          </button>
+        </div>
+        <div class="reglages-pied">
+          <span class="doux" id="reglages-version"></span>
+          <button type="button" class="bouton secondaire danger petit" id="bouton-deconnexion">
+            <span class="ico" data-icone="power"></span><span>Se déconnecter</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="reglages-contenu">
+        <button type="button" class="bouton-rond reglages-fermer" id="fermer-reglages" aria-label="Fermer">
           <span class="ico" data-icone="croix"></span>
         </button>
-      </header>
 
-      <div class="modale-corps">
-        <section class="bloc">
-          <h3>Apparence</h3>
-          <div class="themes" id="themes" role="radiogroup" aria-label="Thème"></div>
-        </section>
-
-        <section class="bloc">
-          <h3>Animations</h3>
-          <label class="interrupteur">
-            <input type="checkbox" id="option-animations" checked>
-            <span class="piste-inter"></span>
-            <span>Activer les animations</span>
-          </label>
-        </section>
-
-        <section class="bloc">
-          <h3>Mises à jour</h3>
-          <p class="doux" id="texte-version"></p>
-          <div class="ligne">
-            <button type="button" class="bouton secondaire" id="bouton-verifier">
-              <span class="ico" data-icone="actualiser"></span><span>Rechercher une mise à jour</span>
-            </button>
-            <span id="etat-maj" class="doux"></span>
+        <!-- Mon compte -->
+        <section class="reglages-page" id="page-compte" role="tabpanel" aria-labelledby="onglet-compte">
+          <h3 class="page-titre">Mon compte</h3>
+          <div class="compte-carte">
+            <div id="compte-avatar"></div>
+            <div class="compte-infos">
+              <strong id="compte-pseudo"></strong>
+              <span class="profil-statut"><span class="point-statut" id="compte-point" data-statut="en-ligne"></span><span id="compte-statut"></span></span>
+            </div>
+            <button type="button" class="bouton secondaire petit" id="bouton-profil-reglages">Modifier mon profil</button>
           </div>
+          <section class="bloc">
+            <h4>Serveur</h4>
+            <p class="doux">Tu es connecté à :</p>
+            <code id="compte-serveur" class="code">—</code>
+          </section>
+          <section class="bloc">
+            <h4>Mot de passe</h4>
+            <form id="form-mdp" class="grille-champs" autocomplete="off">
+              <input id="mdp-ancien" class="champ" type="password" placeholder="Mot de passe actuel" autocomplete="current-password" aria-label="Mot de passe actuel">
+              <input id="mdp-nouveau" class="champ" type="password" placeholder="Nouveau mot de passe (10 caractères minimum)" autocomplete="new-password" aria-label="Nouveau mot de passe">
+              <div class="ligne"><button type="submit" class="bouton petit secondaire">Changer le mot de passe</button><span class="doux" id="mdp-etat"></span></div>
+            </form>
+            <p class="doux note">Changer le mot de passe te déconnecte des autres appareils.</p>
+          </section>
+          <section class="bloc">
+            <h4>Appareils et chiffrement</h4>
+            <p class="doux">Tes messages privés sont chiffrés de bout en bout, appareil par appareil. Si tu perds un appareil, retire-le ici : plus personne ne lui enverra rien.</p>
+            <ul class="liste-appareils" id="liste-appareils"></ul>
+          </section>
+          <section class="bloc">
+            <h4>Données locales</h4>
+            <p class="doux">Tes préférences sont enregistrées dans ce dossier :</p>
+            <code id="dossier-donnees" class="code">—</code>
+          </section>
         </section>
 
-        <section class="bloc">
-          <h3>Données</h3>
-          <p class="doux">Tes salons sont enregistrés dans ce dossier :</p>
-          <code id="dossier-donnees" class="code">—</code>
+        <!-- Mes données (RGPD) -->
+        <section class="reglages-page" id="page-donnees" role="tabpanel" aria-labelledby="onglet-donnees" hidden>
+          <h3 class="page-titre">Mes données</h3>
+          <section class="bloc">
+            <h4>Politique de confidentialité</h4>
+            <p class="doux">Ce que ce serveur enregistre sur toi, pourquoi, combien de temps, et comment exercer tes droits.</p>
+            <p class="doux" id="donnees-politique-etat"></p>
+            <button type="button" class="bouton secondaire petit" id="bouton-politique">Lire la politique</button>
+          </section>
+          <section class="bloc">
+            <h4>Télécharger mes données</h4>
+            <p class="doux">Tu reçois un dossier dans « Téléchargements » : ce que le serveur sait de toi (profil, messages, sessions…), tes messages privés gardés sur cet appareil et tes fichiers. Tu peux l'emporter ailleurs.</p>
+            <div class="ligne"><button type="button" class="bouton secondaire petit" id="bouton-export">Télécharger mes données</button><span class="doux" id="export-etat" role="status"></span></div>
+          </section>
+          <section class="bloc">
+            <h4>Code de secours</h4>
+            <p class="doux" id="secours-etat"></p>
+            <p class="doux note">Il sert à récupérer ton compte si tu oublies ton mot de passe. En créer un nouveau annule l'ancien.</p>
+            <button type="button" class="bouton secondaire petit" id="bouton-secours">Créer un nouveau code de secours</button>
+          </section>
+          <section class="bloc bloc-danger">
+            <h4>Supprimer mon compte</h4>
+            <p class="doux">Ton compte, tes sessions et tes clés sont effacés du serveur, tout de suite. Pense à télécharger tes données avant : c'est définitif.</p>
+            <button type="button" class="bouton secondaire danger petit" id="bouton-suppression">Supprimer mon compte…</button>
+          </section>
+        </section>
+
+        <!-- Apparence -->
+        <section class="reglages-page" id="page-apparence" role="tabpanel" aria-labelledby="onglet-apparence" hidden>
+          <h3 class="page-titre">Apparence</h3>
+          <section class="bloc">
+            <h4>Thème</h4>
+            <div class="themes" id="themes" role="radiogroup" aria-label="Thème"></div>
+          </section>
+          <section class="bloc">
+            <h4>Affichage des messages</h4>
+            <div class="themes" role="radiogroup" aria-label="Affichage des messages">
+              <label class="affichage">
+                <input type="radio" name="affichage" value="confortable" checked>
+                <span class="affichage-carte">
+                  <span class="affichage-apercu confortable" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="theme-nom"><strong>Confortable</strong><span>Des messages bien aérés</span></span>
+                </span>
+              </label>
+              <label class="affichage">
+                <input type="radio" name="affichage" value="compact">
+                <span class="affichage-carte">
+                  <span class="affichage-apercu compact" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  <span class="theme-nom"><strong>Compact</strong><span>Plus de messages à l'écran</span></span>
+                </span>
+              </label>
+            </div>
+          </section>
+          <section class="bloc">
+            <h4>Animations</h4>
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Activer les animations</strong><span class="doux">Le logo, les messages qui arrivent, les fenêtres qui s'ouvrent.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="option-animations" checked><span class="piste-inter"></span></span>
+            </label>
+          </section>
+        </section>
+
+        <!-- Notifications -->
+        <section class="reglages-page" id="page-notifications" role="tabpanel" aria-labelledby="onglet-notifications" hidden>
+          <h3 class="page-titre">Notifications</h3>
+          <section class="bloc">
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Notifications sur le bureau</strong><span class="doux">Une bulle quand un message arrive et que Concord est en arrière-plan.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="notif-bureau"><span class="piste-inter"></span></span>
+            </label>
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Sons</strong><span class="doux">Un petit son à chaque nouveau message.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="notif-sons"><span class="piste-inter"></span></span>
+            </label>
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Montrer le texte du message</strong><span class="doux">Désactivé, la bulle dit seulement « Nouveau message » : rien ne s'affiche à l'écran verrouillé ou pendant un partage d'écran.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="notif-apercu"><span class="piste-inter"></span></span>
+            </label>
+          </section>
+          <section class="bloc">
+            <h4>Me prévenir pour</h4>
+            <div class="choix-liste" role="radiogroup" aria-label="Me prévenir pour">
+              <label class="choix"><input type="radio" name="prevenir" value="tous"><span class="choix-rond"></span><span>Tous les messages</span></label>
+              <label class="choix"><input type="radio" name="prevenir" value="mentions"><span class="choix-rond"></span><span>Seulement quand on me mentionne</span></label>
+              <label class="choix"><input type="radio" name="prevenir" value="rien"><span class="choix-rond"></span><span>Rien du tout</span></label>
+            </div>
+          </section>
+          <section class="bloc">
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Mode nuit</strong><span class="doux">Pas de notification pendant ces heures.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="notif-nuit"><span class="piste-inter"></span></span>
+            </label>
+            <div class="heures" id="nuit-heures">
+              <label>De <input type="time" id="nuit-de" class="champ champ-heure" value="22:00"></label>
+              <label>à <input type="time" id="nuit-a" class="champ champ-heure" value="08:00"></label>
+            </div>
+          </section>
+        </section>
+
+        <!-- Audio et vidéo -->
+        <section class="reglages-page" id="page-audio" role="tabpanel" aria-labelledby="onglet-audio" hidden>
+          <h3 class="page-titre">Audio et vidéo</h3>
+          <section class="bloc grille-champs">
+            <label class="champ-etiquette" for="choix-micro">Microphone</label>
+            <select id="choix-micro" class="champ"></select>
+            <label class="champ-etiquette" for="choix-camera">Caméra</label>
+            <select id="choix-camera" class="champ"></select>
+            <label class="champ-etiquette" for="choix-sortie">Haut-parleurs</label>
+            <select id="choix-sortie" class="champ"></select>
+            <div class="ligne"><button type="button" class="bouton secondaire petit" id="bouton-test-micro">Tester mon micro</button><span class="doux" id="etat-test-micro"></span></div>
+            <div class="niveau" aria-hidden="true"><span id="niveau-micro"></span></div>
+          </section>
+          <section class="bloc">
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Suppression du bruit</strong><span class="doux">Atténue les bruits de fond (clavier, ventilateur).</span></span>
+              <span class="interrupteur"><input type="checkbox" id="option-bruit" checked><span class="piste-inter"></span></span>
+            </label>
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Couper le micro en entrant</strong><span class="doux">Tu rejoins les appels micro coupé, et tu l'actives quand tu veux.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="option-micro-coupe"><span class="piste-inter"></span></span>
+            </label>
+          </section>
+        </section>
+
+        <!-- Mises à jour -->
+        <section class="reglages-page" id="page-maj" role="tabpanel" aria-labelledby="onglet-maj" hidden>
+          <h3 class="page-titre">Mises à jour</h3>
+          <p class="doux" id="texte-version"></p>
+          <section class="bloc">
+            <label class="reglage">
+              <span class="reglage-texte"><strong>Chercher au démarrage</strong><span class="doux">Concord regarde tout seul s'il existe une nouvelle version, puis toutes les six heures.</span></span>
+              <span class="interrupteur"><input type="checkbox" id="option-maj-demarrage" checked><span class="piste-inter"></span></span>
+            </label>
+          </section>
+          <section class="bloc">
+            <div class="ligne">
+              <button type="button" class="bouton secondaire" id="bouton-verifier">
+                <span class="ico" data-icone="actualiser"></span><span>Rechercher une mise à jour</span>
+              </button>
+              <button type="button" class="bouton" id="bouton-voir-maj" hidden>
+                <span class="ico" data-icone="telecharger"></span><span>Voir la mise à jour</span>
+              </button>
+              <span id="etat-maj" class="doux"></span>
+            </div>
+            <p class="doux note" id="maj-derniere"></p>
+          </section>
         </section>
       </div>
-
-      <footer class="modale-pied">
-        <button type="button" class="bouton secondaire danger" id="bouton-deconnexion">
-          <span class="ico" data-icone="power"></span><span>Se déconnecter</span>
-        </button>
-      </footer>
     </section>
   </div>
+
+  <!-- ===== RECHERCHE (⌘K) ===== -->
+  <div id="voile-recherche" class="voile voile-recherche" hidden>
+    <section class="recherche panneau" role="dialog" aria-modal="true" aria-label="Rechercher dans les messages">
+      <div class="recherche-champ">
+        <span class="ico" data-icone="recherche"></span>
+        <input id="recherche-texte" type="text" placeholder="Rechercher dans tous les salons…" autocomplete="off" spellcheck="false"
+               role="combobox" aria-expanded="true" aria-controls="recherche-resultats" aria-autocomplete="list" aria-label="Rechercher dans les messages">
+        <button type="button" class="bouton-rond petit" id="recherche-fermer" aria-label="Fermer la recherche">
+          <span class="ico" data-icone="croix"></span>
+        </button>
+      </div>
+      <div class="recherche-filtres">
+        <label class="filtre"><span>De</span><select id="filtre-auteur"></select></label>
+        <label class="filtre"><span>Dans</span><select id="filtre-salon"></select></label>
+        <button type="button" class="filtre filtre-bouton" id="filtre-semaine" aria-pressed="false">7 derniers jours</button>
+        <span class="doux recherche-compte" id="recherche-compte" aria-live="polite"></span>
+      </div>
+      <ul id="recherche-resultats" class="recherche-resultats" role="listbox" aria-label="Résultats"></ul>
+    </section>
+  </div>
+
+  <!-- Fenêtres générales (créer une communauté, administration, code de sécurité…) : remplies par js/modale.js -->
+  <div id="modales" class="modales"></div>
+
+  <!-- Appel entrant -->
+  <aside id="appel-entrant" class="appel-entrant panneau" role="alertdialog" aria-label="Appel entrant" hidden></aside>
+
+  <!-- Sons et vidéos distants des appels -->
+  <div id="medias" class="medias" aria-hidden="true"></div>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 

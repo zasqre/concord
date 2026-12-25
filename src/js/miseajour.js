@@ -11,6 +11,11 @@ const CIRCONFERENCE = 326.7; // 2 × π × 52 (rayon de l'anneau autour du logo)
 let miseAJour = null; // l'objet "Update" renvoyé par le plugin
 let occupe = false;
 let versionAnnoncee = null; // dernière version pour laquelle la carte est apparue d'elle-même
+let derniere = null; // l'heure de la dernière vérification (pour la page « Mises à jour » des réglages)
+
+/** La version proposée, ou null s'il n'y a rien à installer. */
+export const versionDisponible = () => miseAJour?.version ?? null;
+export const derniereVerification = () => derniere;
 
 export const disponibleDansCetteAppli = () => Boolean(api()?.updater?.check);
 
@@ -81,7 +86,7 @@ function texteBouton(texte) {
 }
 
 // Un clic sur le bouton ouvre la carte (notes de version + « Installer maintenant »).
-function ouvrirCarte() {
+export function ouvrirCarte() {
   if ($("#maj").hidden) montrerCarte();
   if (!occupe) $("#maj-installer").focus({ preventScroll: true });
 }
@@ -100,7 +105,9 @@ export async function verifier({ discret = false } = {}) {
   if (occupe) return { etat: "disponible", version: miseAJour?.version };
   try {
     const trouvee = await api().updater.check();
+    derniere = Date.now();
     if (!trouvee) {
+      miseAJour = null;
       cacherBouton();
       return { etat: "a-jour" };
     }
@@ -166,14 +173,15 @@ async function installer() {
 }
 
 /* ---------- Mise en route ---------- */
-export function initMiseAJour() {
+// « auto » dit si la vérification automatique est permise (réglage « Chercher au démarrage »).
+export function initMiseAJour(auto = () => true) {
   $("#maj-installer").addEventListener("click", installer);
   $("#maj-plus-tard").addEventListener("click", cacherCarte);
   $("#bouton-maj").addEventListener("click", ouvrirCarte);
 
   // Vérification 6 secondes après le lancement, puis toutes les 6 heures.
   if (disponibleDansCetteAppli()) {
-    setTimeout(() => verifier({ discret: true }), 6000);
-    setInterval(() => verifier({ discret: true }), 6 * 60 * 60 * 1000);
+    setTimeout(() => auto() && verifier({ discret: true }), 6000);
+    setInterval(() => auto() && verifier({ discret: true }), 6 * 60 * 60 * 1000);
   }
 }

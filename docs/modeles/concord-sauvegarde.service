@@ -1,0 +1,18 @@
+# Sauvegarde de la base de Concord (Raspberry Pi / Linux).
+# À copier dans /etc/systemd/system/ avec concord-sauvegarde.timer, puis :
+#   sudo systemctl daemon-reload && sudo systemctl enable --now concord-sauvegarde.timer
+[Unit]
+Description=Sauvegarde de la base Concord
+
+[Service]
+Type=oneshot
+User=concord
+UMask=0077
+Environment=CONCORD_DONNEES=/var/lib/concord/donnees
+ExecStart=/usr/local/bin/concord-serveur sauvegarde-auto /var/lib/concord/sauvegardes --garder 14
+# durcissement
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/concord
+ProtectHome=true
+PrivateTmp=true

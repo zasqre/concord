@@ -1,0 +1,54 @@
+// Les préférences de CET appareil : thème, animations, notifications, dernier serveur utilisé…
+// Elles sont enregistrées dans « reglages.json » (voir stockage.js). Ton profil (statut, phrase, à propos)
+// n'est PAS ici : il vit sur le serveur, pour que tes amis le voient.
+// On ne garde jamais de mot de passe, ni ici ni ailleurs dans la page.
+
+import { charger, sauvegarder } from "./stockage.js";
+import { themeActuel } from "./themes.js";
+
+export const prefs = {
+  theme: "ivoire",
+  animations: true,
+  serveur: "", // dernière adresse utilisée (pour la préremplir)
+  pseudo: "", // dernier pseudo utilisé (pour le préremplir)
+  compact: false, // affichage des messages : confortable ou compact
+  majDemarrage: true, // chercher une mise à jour à l'ouverture
+  notifs: { bureau: true, sons: true, apercu: true, prevenir: "mentions", nuit: false, de: "22:00", a: "08:00" },
+  audio: { micro: "", camera: "", sortie: "", bruit: true, microCoupe: false },
+};
+
+const estHeure = (s) => typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+const texte = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+/** Lit reglages.json et remplit « prefs » (en vérifiant chaque valeur : un fichier abîmé ne casse rien). */
+export async function chargerPrefs() {
+  const s = (await charger("reglages")) ?? {};
+  prefs.theme = typeof s.theme === "string" ? s.theme : "ivoire";
+  prefs.animations = typeof s.animations === "boolean" ? s.animations : true;
+  prefs.serveur = texte(s.serveur, 200);
+  prefs.pseudo = texte(s.pseudo, 32);
+  prefs.compact = s.compact === true;
+  prefs.majDemarrage = s.majDemarrage !== false;
+
+  const n = s.notifs && typeof s.notifs === "object" ? s.notifs : {};
+  prefs.notifs = {
+    bureau: n.bureau !== false,
+    sons: n.sons !== false,
+    apercu: n.apercu !== false,
+    prevenir: ["tous", "mentions", "rien"].includes(n.prevenir) ? n.prevenir : "mentions",
+    nuit: n.nuit === true,
+    de: estHeure(n.de) ? n.de : "22:00",
+    a: estHeure(n.a) ? n.a : "08:00",
+  };
+
+  const a = s.audio && typeof s.audio === "object" ? s.audio : {};
+  prefs.audio = {
+    micro: texte(a.micro, 300), camera: texte(a.camera, 300), sortie: texte(a.sortie, 300),
+    bruit: a.bruit !== false, microCoupe: a.microCoupe === true,
+  };
+  return prefs;
+}
+
+export function enregistrerPrefs() {
+  return sauvegarder("reglages", { ...prefs, theme: themeActuel() });
+}

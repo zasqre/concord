@@ -21,6 +21,16 @@ export function el(balise, props = {}, ...enfants) {
   return n;
 }
 
+/* Les méthodes natives append / prepend / replaceChildren écrivent le mot « null » à l'écran quand on leur
+   passe null (par exemple dans `cond ? element : null`). On les rend sûres une fois pour toutes : null,
+   undefined et false sont simplement ignorés, comme dans el() ci-dessus. */
+for (const proto of [Element.prototype, DocumentFragment.prototype]) {
+  for (const nom of ["append", "prepend", "replaceChildren"]) {
+    const origine = proto[nom];
+    proto[nom] = function (...enfants) { return origine.apply(this, enfants.filter((x) => x != null && x !== false)); };
+  }
+}
+
 export const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- Animations réduites ? ---------- */
@@ -75,3 +85,23 @@ export function toast(texte, ms = 2800) {
     setTimeout(() => t.remove(), 320);
   }, ms);
 }
+
+export function heureDe(ts) {
+  return new Date(ts).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+}
+
+export function dateLongue(ts) {
+  return new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+}
+
+/** « aujourd'hui », « hier » ou « 3 mars » : pour les séparateurs de jours. */
+export function jourRelatif(ts) {
+  const d = new Date(ts);
+  const j = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const ecart = Math.round((j(new Date()) - j(d)) / 86400000);
+  if (ecart === 0) return "Aujourd'hui";
+  if (ecart === 1) return "Hier";
+  return d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", ...(ecart > 300 ? { year: "numeric" } : {}) });
+}
+
+export const memeJour = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();

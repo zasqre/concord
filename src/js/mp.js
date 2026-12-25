@@ -1,0 +1,325 @@
+// Messages privés, chiffrés de bout en bout. Le chiffrement se fait dans le cœur Rust ; ici on ne voit
+// que du texte déjà déchiffré. Le serveur, lui, ne voit jamais que des octets illisibles.
+
+import { $, el, avatar, heureDe, jourRelatif, memeJour, toast, animationsReduites } from "./outils.js";
+import { iconeEl } from "./icones.js";
+import * as D from "./donnees.js";
+import * as A from "./actions.js";
+import { cmd, api, phrase } from "./reseau.js";
+import { crochets, contenuTexte } from "./chat.js";
+import { ouvrirModale } from "./modale.js";
+
+const { etat } = D;
+const messages = new Map(); // userId → [MessagePrive], du plus ancien au plus récent
+const charges = new Set(); // conversations dont l'historique a été lu
+const profils = new Map(); // userId → UtilisateurPublic (pour la pastille de présence)
+const securite = new Map(); // userId → { verifie } (pour la pastille du bouton bouclier)
+
+export const conversationOuverte = () => (etat.vue === "mp" ? etat.mp.actuelle : null);
+const nbNonLus = () => [...etat.mp.nonLus.values()].reduce((t, n) => t + n, 0);
+
+/* ---------- Qui est cette personne ? ---------- */
+async function connaitre(uid) {
+  if (profils.has(uid) && etat.pseudos.has(uid)) return profils.get(uid);
+  try {
+    const u = await api("GET", `/utilisateurs/${uid}`);
+    profils.set(uid, u);
+    D.retenirPseudo(uid, u.pseudo);
+    return u;
+  } catch {
+    return null;
+  }
+}
+const nomDe = (uid) => etat.pseudos.get(uid) ?? "quelqu'un";
+
+/* ---------- Données ---------- */
+export async function chargerConversations() {
+  const ids = await cmd("mp_conversations");
+  etat.mp.conversations = ids;
+  await Promise.all(ids.map(connaitre));
+  D.notifier("mp-liste");
+}
+
+async function chargerConversation(uid) {
+  if (charges.has(uid)) return;
+  const liste = await cmd("mp_conversation", { avec: uid, limite: 300 });
+  // Le cœur renvoie du plus récent au plus ancien ou l'inverse selon la version : on range nous-mêmes.
+  messages.set(uid, trier(liste));
+  charges.add(uid);
+}
+
+const trier = (l) => [...l].sort((a, b) => a.cree_le - b.cree_le || a.id.localeCompare(b.id));
+
+function ajouter(m) {
+  const l = messages.get(m.conversation) ?? [];
+  if (l.some((x) => x.id === m.id)) return false;
+  l.push(m);
+  messages.set(m.conversation, trier(l));
+  return true;
+}
+
+function remonter(uid) {
+  etat.mp.conversations = [uid, ...etat.mp.conversations.filter((x) => x !== uid)];
+}
+
+/* ---------- Avertissements du chiffrement ---------- */
+function texteAvertissement(a) {
+  switch (a.type) {
+    case "nouvel_appareil": return { uid: a.utilisateur_id, texte: `${nomDe(a.utilisateur_id)} utilise un nouvel appareil. Si ce n'est pas attendu, compare le code de sécurité avec cette personne.` };
+    case "cles_changees": return { uid: a.utilisateur_id, texte: `Les clés d'un appareil de ${nomDe(a.utilisateur_id)} ont changé : cet appareil est ignoré, il ne reçoit rien. Compare le code de sécurité avec cette personne par un autre moyen (en vrai, par téléphone).`, grave: true };
+    case "appareil_rejete": return { uid: a.utilisateur_id, texte: `Un appareil de ${nomDe(a.utilisateur_id)} a une signature invalide : il est ignoré.`, grave: true };
+    case "message_illisible": return { uid: a.de_utilisateur, texte: `Un message de ${nomDe(a.de_utilisateur)} n'a pas pu être lu : il a été écarté.`, grave: true };
+    case "copie_non_envoyee": return { uid: null, texte: "Ce message n'a pas pu être copié sur tes autres appareils." };
+    default: return null;
+  }
+}
+
+function retenirAvertissements(liste) {
+  for (const a of liste ?? []) {
+    const t = texteAvertissement(a);
+    if (!t) continue;
+    if (!t.uid) { toast(t.texte); continue; }
+    if (!etat.mp.avertissements.some((x) => x.texte === t.texte)) etat.mp.avertissements.push(t);
+  }
+}
+
+/* ---------- Affichage : volet de gauche ---------- */
+export function afficherVue() {
+  const mp = etat.vue === "mp";
+  $("#panneau-communaute").hidden = mp;
+  $("#panneau-mp").hidden = !mp;
+  $("#popover-membres").hidden = true;
+  $("#bouton-joindre").hidden = mp; // pas de fichiers dans les messages privés
+  if (mp) {
+    $("#fil").hidden = true;
+    $("#ecran-chat").classList.remove("avec-fil");
+    $("#citation").hidden = true;
+    $("#ligne-frappe").replaceChildren();
+  }
+}
+
+export function afficherListe() {
+  const liste = $("#liste-mp");
+  if (!liste) return;
+  const ids = etat.mp.conversations;
+  liste.replaceChildren(...(ids.length === 0
+    ? [el("p", { classe: "doux liste-vide", texte: "Aucune conversation pour l'instant." })]
+    : ids.map((uid) => {
+        const n = etat.mp.nonLus.get(uid) ?? 0;
+        const pres = profils.get(uid)?.presence ?? "hors-ligne";
+        return el("button", { type: "button", classe: "salon mp-ligne" + (uid === etat.mp.actuelle ? " actif" : "") + (n ? " non-lu" : ""), "data-uid": uid,
+          "aria-current": uid === etat.mp.actuelle ? "true" : null, onClick: () => ouvrirMp(uid) },
+          el("span", { classe: "mp-avatar" }, avatar(nomDe(uid), 28), el("span", { classe: "point-statut sur-avatar", "data-statut": pres === "hors-ligne" ? "invisible" : pres })),
+          el("span", { classe: "salon-nom", texte: nomDe(uid) }),
+          n ? el("span", { classe: "pastille", texte: String(Math.min(n, 99)), "aria-label": `${n} message${n > 1 ? "s" : ""} non lu${n > 1 ? "s" : ""}` }) : null);
+      })));
+  const total = nbNonLus();
+  $("#rail-mp-pastille").hidden = total === 0;
+  $("#rail-mp-pastille").textContent = String(Math.min(total, 99));
+}
+
+/* ---------- Affichage : en-tête, messages, saisie ---------- */
+function afficherEntete() {
+  const uid = etat.mp.actuelle;
+  $("#entete-symbole").hidden = true;
+  $("#titre-salon").textContent = uid ? nomDe(uid) : "Messages privés";
+  $("#sous-titre-salon").textContent = uid ? "Chiffré de bout en bout : seuls vous deux pouvez le lire" : "";
+  $("#bouton-membres").hidden = true;
+  const ok = Boolean(uid);
+  for (const id of ["#bouton-securite", "#bouton-appel-mp", "#bouton-video-mp"]) $(id).hidden = !ok;
+  $("#bouton-securite").classList.toggle("verifie", Boolean(uid && securite.get(uid)?.verifie));
+  $("#bouton-securite").title = securite.get(uid)?.verifie ? "Identité vérifiée" : "Vérifier le code de sécurité";
+  const champ = $("#texte-message");
+  champ.disabled = !ok;
+  champ.placeholder = ok ? `Écrire à ${nomDe(uid)}…` : "Choisis une conversation";
+  $("#bouton-envoyer").disabled = !ok || champ.value.trim() === "";
+  $("#form-message").classList.toggle("inactif", !ok);
+}
+
+function bandeaux(uid) {
+  return etat.mp.avertissements.filter((a) => a.uid === uid).map((a) => el("div", { classe: "avert" + (a.grave ? " grave" : ""), role: "alert" },
+    iconeEl("avertissement"), el("span", { texte: a.texte }),
+    el("button", { type: "button", classe: "bouton petit secondaire", texte: "Vérifier", onClick: () => ouvrirSecurite(uid) }),
+    el("button", { type: "button", classe: "bouton-rond petit", "aria-label": "Fermer cet avertissement", onClick: () => { etat.mp.avertissements = etat.mp.avertissements.filter((x) => x !== a); afficherMessages("aucun"); } }, iconeEl("croix"))));
+}
+
+export function afficherMessages(mode = "aucun") {
+  if (etat.vue !== "mp") return;
+  afficherEntete();
+  const zone = $("#messages");
+  const haut = zone.scrollTop, hauteur = zone.scrollHeight;
+  const procheDuBas = hauteur - haut - zone.clientHeight < 140;
+  zone.replaceChildren();
+  const uid = etat.mp.actuelle;
+  if (!uid) {
+    zone.append(el("div", { classe: "vide" }, el("strong", { texte: "Messages privés" }),
+      el("span", { classe: "doux", texte: "Pour écrire à quelqu'un, ouvre la liste des membres d'une communauté et clique sur son nom." })));
+    return;
+  }
+  zone.append(...bandeaux(uid));
+  if (!charges.has(uid)) {
+    zone.append(el("div", { classe: "vide" }, el("span", { classe: "doux", texte: "Chargement…" })));
+    return;
+  }
+  const liste = messages.get(uid) ?? [];
+  if (liste.length === 0) {
+    zone.append(el("div", { classe: "vide" }, el("strong", { texte: `Conversation avec ${nomDe(uid)}` }),
+      el("span", { classe: "doux", texte: "Personne d'autre ne peut lire ces messages, pas même le serveur. Écris le premier !" })));
+    return;
+  }
+  const premierAnime = Math.max(0, liste.length - 14);
+  liste.forEach((m, i) => {
+    if (i === 0 || !memeJour(liste[i - 1].cree_le, m.cree_le)) zone.append(el("div", { classe: "separateur-jour", texte: jourRelatif(m.cree_le) }));
+    const prec = liste[i - 1];
+    const suite = prec && prec.de_moi === m.de_moi && memeJour(prec.cree_le, m.cree_le) && m.cree_le - prec.cree_le < 5 * 60000;
+    const moi = m.de_moi;
+    const pseudo = moi ? etat.moi.pseudo : nomDe(uid);
+    const anime = (mode === "salon" && i >= premierAnime) || (mode === "nouveau" && i === liste.length - 1);
+    const colonne = el("div", { classe: "msg-col" },
+      !suite && !moi ? el("div", { classe: "msg-nom" }, el("strong", { classe: "pseudo-couleur", texte: pseudo }), el("span", { classe: "msg-heure", texte: heureDe(m.cree_le) })) : null,
+      el("div", { classe: "bulle" }, ...contenuTexte(m.texte)));
+    const actions = el("div", { classe: "msg-actions" }, el("span", { texte: heureDe(m.cree_le) }));
+    const ligne = el("article", { classe: ["msg", moi ? "moi" : "autre", suite ? "suite" : "", anime ? "entree" : ""].filter(Boolean).join(" "), "data-id": m.id, vars: { "--i": Math.max(0, i - premierAnime) } });
+    if (moi) ligne.append(actions, colonne);
+    else ligne.append(el("div", { classe: "msg-avatar" }, !suite ? avatar(pseudo, 40) : null), colonne, actions);
+    zone.append(ligne);
+  });
+  if (mode === "nouveau") {
+    const dernier = liste[liste.length - 1];
+    if (dernier.de_moi || procheDuBas) zone.scrollTo({ top: zone.scrollHeight, behavior: animationsReduites() ? "auto" : "smooth" });
+    else zone.scrollTop = haut;
+  } else if (mode === "salon") zone.scrollTop = zone.scrollHeight;
+  else zone.scrollTop = haut;
+}
+
+/* ---------- Actions ---------- */
+export async function ouvrirMp(userId = null) {
+  if (userId === etat.moi.id) { toast("Tu ne peux pas t'écrire à toi-même."); return; }
+  etat.vue = "mp";
+  etat.filId = null;
+  etat.citationId = null;
+  if (userId) {
+    etat.mp.actuelle = userId;
+    if (!etat.mp.conversations.includes(userId)) etat.mp.conversations = [userId, ...etat.mp.conversations];
+  } else if (!etat.mp.actuelle || !etat.mp.conversations.includes(etat.mp.actuelle)) {
+    etat.mp.actuelle = etat.mp.conversations[0] ?? null;
+  }
+  const uid = etat.mp.actuelle;
+  D.notifier("salon", "ouverture-mp");
+  afficherVue();
+  afficherListe();
+  afficherMessages("aucun");
+  if (!uid) return;
+  await connaitre(uid);
+  etat.mp.nonLus.delete(uid);
+  afficherListe();
+  try {
+    await chargerConversation(uid);
+  } catch (e) {
+    toast(phrase(e));
+    charges.add(uid);
+  }
+  if (etat.vue === "mp" && etat.mp.actuelle === uid) {
+    afficherEntete();
+    afficherMessages("salon");
+    cmd("mp_code", { avec: uid }).then((c) => { securite.set(uid, { verifie: c.verifie }); if (etat.mp.actuelle === uid) afficherEntete(); }).catch(() => {});
+    setTimeout(() => $("#texte-message").focus(), 60);
+  }
+}
+
+export async function envoyerMp(texte) {
+  const propre = texte.trim();
+  const uid = etat.mp.actuelle;
+  if (!propre || !uid) return false;
+  const r = await A.essayer(() => cmd("mp_envoyer", { a: uid, texte: propre }));
+  if (!r) return false;
+  ajouter(r.message);
+  retenirAvertissements(r.avertissements);
+  remonter(uid);
+  afficherListe();
+  if (etat.vue === "mp" && etat.mp.actuelle === uid) afficherMessages("nouveau");
+  return true;
+}
+
+/** Arrivée de messages (poussée par le cœur : `concord-mp`). */
+function aLArrivee(p) {
+  if (!p) return;
+  if (p.erreur) { if (etat.vue === "mp") toast(`Messages privés : ${p.erreur}`); return; }
+  retenirAvertissements(p.avertissements);
+  let nouveau = false;
+  for (const m of p.nouveaux ?? []) {
+    const uid = m.conversation;
+    const inconnu = !etat.mp.conversations.includes(uid);
+    const nouveauMessage = charges.has(uid) ? ajouter(m) : true; // pas chargé : il sera lu avec l'historique
+    if (!nouveauMessage) continue;
+    nouveau = true;
+    remonter(uid);
+    connaitre(uid).then(afficherListe);
+    const ouverte = etat.vue === "mp" && etat.mp.actuelle === uid && document.hasFocus();
+    if (!m.de_moi) D.notifier("arrivee-mp", { uid, de: nomDe(uid), texte: m.texte });
+    if (!m.de_moi && !ouverte) {
+      etat.mp.nonLus.set(uid, (etat.mp.nonLus.get(uid) ?? 0) + 1);
+      if (inconnu || etat.vue !== "mp") toast(`Message privé de ${nomDe(uid)}`);
+    }
+  }
+  if (!nouveau) { if (etat.vue === "mp") afficherMessages("aucun"); return; }
+  afficherListe();
+  D.notifier("nonlus");
+  if (etat.vue === "mp") {
+    const uid = etat.mp.actuelle;
+    if (uid && document.hasFocus()) etat.mp.nonLus.delete(uid);
+    afficherListe();
+    afficherMessages("nouveau");
+  }
+}
+
+/* ---------- Code de sécurité ---------- */
+export async function ouvrirSecurite(uid = etat.mp.actuelle) {
+  if (!uid) return;
+  const nom = nomDe(uid);
+  let c;
+  try { c = await cmd("mp_code", { avec: uid }); } catch (e) { toast(phrase(e)); return; }
+  securite.set(uid, { verifie: c.verifie });
+  afficherEntete();
+  ouvrirModale({
+    titre: `Sécurité avec ${nom}`, classe: "",
+    contenu(corps, m) {
+      const grille = el("div", { classe: "code-securite", role: "group", "aria-label": "Code de sécurité", id: "code-securite" },
+        ...c.code.split(" ").map((g) => el("span", { texte: g })));
+      const etatTexte = el("p", { classe: c.verifie ? "verifie-oui" : "doux", id: "etat-securite", texte: c.verifie ? `✓ Tu as vérifié l'identité de ${nom}.` : `Tu n'as pas encore vérifié ${nom}.` });
+      const bouton = el("button", { type: "button", classe: "bouton", id: "securite-ok", texte: "Les deux codes sont identiques", disabled: c.verifie, onClick: async () => {
+        bouton.disabled = true;
+        try {
+          await cmd("mp_verifier", { avec: uid, code: c.code });
+          securite.set(uid, { verifie: true });
+          etat.mp.avertissements = etat.mp.avertissements.filter((a) => a.uid !== uid);
+          toast(`${nom} est vérifié ✓`);
+          m.fermer();
+          afficherMessages("aucun");
+        } catch (e) { bouton.disabled = false; etatTexte.textContent = phrase(e); }
+      } });
+      corps.append(el("div", { classe: "modale-form" },
+        el("p", { classe: "modale-texte", texte: `Pour être sûr de parler à la vraie personne, compare ces chiffres avec ${nom} : en vrai, au téléphone, par un autre moyen que Concord. S'ils sont identiques, personne ne s'est glissé entre vous, pas même le serveur.` }),
+        grille, etatTexte,
+        el("p", { classe: "doux petit-texte", texte: `${c.nb_appareils_moi} appareil${c.nb_appareils_moi > 1 ? "s" : ""} chez toi, ${c.nb_appareils_lui} chez ${nom}. Le code change si l'un de vous ajoute ou change d'appareil.` }),
+        el("div", { classe: "modale-actions" }, el("button", { type: "button", classe: "bouton secondaire", texte: "Fermer", onClick: () => m.fermer() }), bouton)));
+    },
+  });
+}
+
+export function initMp() {
+  crochets.ouvrirMp = ouvrirMp;
+  crochets.envoyerMp = envoyerMp;
+  $("#bouton-securite").addEventListener("click", () => ouvrirSecurite());
+  $("#bouton-appel-mp").addEventListener("click", () => crochets.appeler?.(etat.mp.actuelle, false));
+  $("#bouton-video-mp").addEventListener("click", () => crochets.appeler?.(etat.mp.actuelle, true));
+  D.abonner("mp", aLArrivee);
+  D.abonner("salon", (genre) => { if (genre !== "ouverture-mp") { afficherVue(); afficherListe(); } });
+  D.abonner("presence", () => { for (const [id, p] of profils) { const v = etat.presences.get(id); if (v) profils.set(id, { ...p, ...v }); } afficherListe(); });
+  D.abonner("tout", () => { messages.clear(); charges.clear(); profils.clear(); securite.clear(); afficherVue(); afficherListe(); });
+  // Revenir sur la fenêtre : la conversation ouverte est lue.
+  window.addEventListener("focus", () => {
+    const uid = conversationOuverte();
+    if (uid && etat.mp.nonLus.delete(uid)) { afficherListe(); D.notifier("nonlus"); }
+  });
+}

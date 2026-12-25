@@ -5,10 +5,10 @@
 #
 # Ce que fait ce fichier, sur les serveurs de GitHub (gratuit pour un dépôt public) :
 #   1. vérifie que l'étiquette correspond bien au numéro de version de Cargo.toml ;
-#   2. compile Concord pour Mac Apple Silicon (M1/M2/M3…) et pour Mac Intel ;
+#   2. compile Concord pour Mac Apple Silicon (M1/M2/M3…), pour Mac Intel et pour Windows 10/11 ;
 #   3. SIGNE les mises à jour avec ta clé privée (secrets GitHub) ;
-#   4. crée la "release" GitHub avec le .dmg à télécharger, les fichiers de mise à jour
-#      et le fichier latest.json que les applis installées vont lire.
+#   4. crée la "release" GitHub avec le .dmg (Mac) et l'installateur .exe (Windows) à télécharger,
+#      les fichiers de mise à jour et le fichier latest.json que les applis installées vont lire.
 
 name: Publier une version
 
@@ -26,8 +26,15 @@ jobs:
       matrix:
         include:
           - cible: aarch64-apple-darwin # Mac Apple Silicon
+            systeme: macos-latest
+            options: ""
           - cible: x86_64-apple-darwin # Mac Intel
-    runs-on: macos-latest
+            systeme: macos-latest
+            options: ""
+          - cible: x86_64-pc-windows-msvc # Windows 10 et 11 (installateur .exe)
+            systeme: windows-latest
+            options: "--bundles nsis"
+    runs-on: ${{ matrix.systeme }}
 
     steps:
       - uses: actions/checkout@v4
@@ -77,4 +84,4 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.texte }}
           releaseDraft: false
           prerelease: false
-          args: --target ${{ matrix.cible }}
+          args: --target ${{ matrix.cible }} ${{ matrix.options }}

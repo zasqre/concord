@@ -1,0 +1,212 @@
+// Pièces jointes : choisir des fichiers, les envoyer au serveur (via le cœur Rust), les montrer dans les messages.
+// Les photos sont ré-encodées avant l'envoi : cela retire les données cachées (lieu de la prise de vue, appareil, date).
+// Rien n'est jamais ouvert ni exécuté automatiquement : une image s'affiche, tout le reste s'enregistre.
+
+import { $, el, toast } from "./outils.js";
+import { cmd, phrase } from "./reseau.js";
+import * as D from "./donnees.js";
+import { iconeEl } from "./icones.js";
+import { ouvrirModale } from "./modale.js";
+
+const { etat } = D;
+const MAX_PAR_MESSAGE = 4;
+const IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const A_NETTOYER = ["image/png", "image/jpeg", "image/webp"];
+const COTE_MAX = 2560; // une photo de téléphone est réduite à cette taille : plus légère, et sans détails inutiles
+const TAILLE_MAX_PAR_DEFAUT = 8 * 1024 * 1024;
+
+let enAttente = []; // { cle, nom, taille, genre, etat: "envoi" | "pret" | "erreur", id, message }
+let salonDesPieces = null;
+let maxOctets = null;
+const ecouteurs = new Set();
+const prevenir = () => ecouteurs.forEach((f) => f());
+export const surChangement = (f) => ecouteurs.add(f);
+
+export const pretes = () => enAttente.filter((f) => f.etat === "pret");
+export const enCours = () => enAttente.some((f) => f.etat === "envoi");
+export const aDesFichiers = () => enAttente.length > 0;
+
+export function formatTaille(o) {
+  if (o < 1024) return `${o} o`;
+  if (o < 1024 * 1024) return `${Math.round(o / 1024)} Ko`;
+  return `${(o / 1024 / 1024).toFixed(1).replace(".", ",")} Mo`;
+}
+
+async function plafond() {
+  if (maxOctets) return maxOctets;
+  try { maxOctets = (await cmd("info_serveur", { adresse: etat.adresse })).fichier_max_octets || TAILLE_MAX_PAR_DEFAUT; }
+  catch { maxOctets = TAILLE_MAX_PAR_DEFAUT; }
+  return maxOctets;
+}
+
+/* ---------- Nettoyage des photos ---------- */
+async function nettoyerImage(fichier) {
+  const bitmap = await createImageBitmap(fichier, { imageOrientation: "from-image" });
+  try {
+    const echelle = Math.min(1, COTE_MAX / Math.max(bitmap.width, bitmap.height));
+    const l = Math.max(1, Math.round(bitmap.width * echelle)), h = Math.max(1, Math.round(bitmap.height * echelle));
+    const toile = document.createElement("canvas");
+    toile.width = l; toile.height = h;
+    toile.getContext("2d").drawImage(bitmap, 0, 0, l, h);
+    const blob = await new Promise((ok) => toile.toBlob(ok, fichier.type, 0.9));
+    if (!blob) throw new Error("image illisible");
+    return blob;
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+const enBase64 = (blob) => new Promise((ok, ko) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(",")[1] ?? "");
+  r.onerror = () => ko(r.error);
+  r.readAsDataURL(blob);
+});
+
+/* ---------- Choisir et envoyer ---------- */
+export async function ajouter(liste) {
+  const salon = D.salonActuel();
+  if (!salon || etat.vue !== "communaute") return;
+  if (salonDesPieces !== salon.id) { enAttente = []; salonDesPieces = salon.id; }
+  const max = await plafond();
+  for (const f of [...liste]) {
+    if (enAttente.length >= MAX_PAR_MESSAGE) { toast(`${MAX_PAR_MESSAGE} fichiers au maximum par message.`); break; }
+    // Une photo est réduite avant l'envoi ; tout le reste part tel quel et doit donc tenir dans la limite du serveur.
+    const limite = A_NETTOYER.includes(f.type) ? 50 * 1024 * 1024 : max;
+    if (f.size > limite) { toast(`« ${f.name} » est trop gros (${formatTaille(limite)} au maximum).`, 4200); continue; }
+    const piece = { cle: crypto.randomUUID(), nom: f.name || "fichier", taille: f.size, genre: f.type, etat: "envoi", id: null, message: "" };
+    enAttente.push(piece);
+    prevenir();
+    envoyerPiece(piece, f, salon.id, max);
+  }
+}
+
+async function envoyerPiece(piece, fichier, salonId, max) {
+  try {
+    let contenu = fichier;
+    if (A_NETTOYER.includes(fichier.type)) contenu = await nettoyerImage(fichier);
+    if (contenu.size > max) throw new Error(`Ce fichier est trop gros (${formatTaille(max)} au maximum).`);
+    piece.taille = contenu.size;
+    const r = await cmd("fichier_envoyer", { salon: salonId, nom: piece.nom, donnees: await enBase64(contenu) });
+    if (!enAttente.includes(piece)) return; // retiré entre-temps
+    Object.assign(piece, { etat: "pret", id: r.id, nom: r.nom, genre: r.genre, taille: r.taille });
+  } catch (e) {
+    Object.assign(piece, { etat: "erreur", message: phrase(e) });
+  }
+  prevenir();
+}
+
+export function retirer(cle) {
+  enAttente = enAttente.filter((f) => f.cle !== cle);
+  prevenir();
+}
+
+export function vider() {
+  enAttente = [];
+  prevenir();
+}
+
+function dessinerBandeau() {
+  const zone = $("#pieces-jointes");
+  zone.hidden = enAttente.length === 0;
+  zone.replaceChildren(...enAttente.map((p) => el("div", { classe: `piece ${p.etat}`, "data-nom": p.nom },
+    iconeEl("fichier"),
+    el("span", { classe: "piece-nom", texte: p.nom, title: p.nom }),
+    el("span", { classe: "piece-etat doux", texte: p.etat === "envoi" ? "Envoi…" : p.etat === "erreur" ? p.message : formatTaille(p.taille) }),
+    el("button", { type: "button", classe: "bouton-rond petit", "aria-label": `Retirer ${p.nom}`, title: "Retirer", onClick: () => retirer(p.cle) }, iconeEl("croix")))));
+}
+
+/* ---------- Montrer les pièces d'un message ---------- */
+const cacheImages = new Map(); // id → Promise<url>  (les images sont rechargées à chaque affichage : on les garde un moment)
+const MAX_CACHE = 60;
+
+function urlImage(id) {
+  if (!cacheImages.has(id)) {
+    const p = cmd("fichier_telecharger", { id }).then((r) => {
+      const octets = Uint8Array.from(atob(r.donnees), (c) => c.charCodeAt(0));
+      return URL.createObjectURL(new Blob([octets], { type: r.genre }));
+    });
+    p.catch(() => cacheImages.delete(id));
+    cacheImages.set(id, p);
+    while (cacheImages.size > MAX_CACHE) {
+      const [ancien] = cacheImages.keys();
+      cacheImages.get(ancien).then((u) => URL.revokeObjectURL(u)).catch(() => {});
+      cacheImages.delete(ancien);
+    }
+  }
+  return cacheImages.get(id);
+}
+
+export function viderCache() {
+  for (const p of cacheImages.values()) p.then((u) => URL.revokeObjectURL(u)).catch(() => {});
+  cacheImages.clear();
+}
+
+function ouvrirImage(f, url) {
+  ouvrirModale({
+    titre: f.nom, large: true, classe: "visionneuse",
+    contenu(corps) { corps.append(el("img", { src: url, alt: f.nom, classe: "visionneuse-image" })); },
+  });
+}
+
+async function enregistrer(f, bouton) {
+  bouton.disabled = true;
+  try {
+    const r = await cmd("fichier_enregistrer", { id: f.id, nom: f.nom });
+    toast(`Enregistré dans Téléchargements : ${r.chemin.split(/[\\/]/).pop()}`, 4200);
+  } catch (e) {
+    toast(phrase(e), 4200);
+  } finally {
+    bouton.disabled = false;
+  }
+}
+
+/** Les pièces jointes d'un message (images affichées, autres fichiers à enregistrer). */
+export function elementPieces(m) {
+  const liste = m.fichiers ?? [];
+  if (liste.length === 0) return null;
+  return el("div", { classe: "pieces-message" }, ...liste.map((f) => {
+    if (IMAGES.includes(f.genre)) {
+      const img = el("img", { classe: "piece-image", alt: f.nom, loading: "lazy" });
+      const cadre = el("button", { type: "button", classe: "piece-image-cadre chargement", "aria-label": `Agrandir l'image ${f.nom}` }, img);
+      urlImage(f.id).then((url) => {
+        img.addEventListener("load", () => {
+          cadre.classList.remove("chargement");
+          const z = $("#messages");
+          if (z && z.scrollHeight - z.scrollTop - z.clientHeight < 500) z.scrollTop = z.scrollHeight;
+        }, { once: true });
+        img.src = url;
+        cadre.addEventListener("click", () => ouvrirImage(f, url));
+      }).catch(() => { cadre.classList.replace("chargement", "erreur"); cadre.replaceChildren(el("span", { classe: "doux", texte: "Image indisponible" })); });
+      return cadre;
+    }
+    const bouton = el("button", { type: "button", classe: "bouton secondaire petit", texte: "Enregistrer" });
+    bouton.addEventListener("click", () => enregistrer(f, bouton));
+    return el("div", { classe: "piece-fichier" }, iconeEl("fichier"),
+      el("span", { classe: "piece-nom", texte: f.nom, title: f.nom }), el("span", { classe: "doux", texte: formatTaille(f.taille) }), bouton);
+  }));
+}
+
+/* ---------- Branchement ---------- */
+export function initFichiers() {
+  const entree = $("#fichier-a-joindre");
+  $("#bouton-joindre").addEventListener("click", () => entree.click());
+  entree.addEventListener("change", () => { ajouter([...entree.files]); entree.value = ""; }); // on copie la liste : vider le champ la vide aussi
+  surChangement(dessinerBandeau);
+  // Glisser-déposer sur la zone de messages ou la saisie.
+  for (const zone of [$("#messages"), $("#form-message")]) {
+    zone.addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) e.preventDefault(); });
+    zone.addEventListener("drop", (e) => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      ajouter([...e.dataTransfer.files]);
+    });
+  }
+  // Coller une image depuis le presse-papiers.
+  $("#texte-message").addEventListener("paste", (e) => {
+    const fichiers = [...(e.clipboardData?.files ?? [])];
+    if (fichiers.length) { e.preventDefault(); ajouter(fichiers); }
+  });
+  // Changer de salon abandonne les fichiers pas encore envoyés (ils sont effacés du serveur au bout d'une heure).
+  D.abonner("salon", () => { if (salonDesPieces !== etat.salonId) { enAttente = []; salonDesPieces = etat.salonId; prevenir(); } });
+}

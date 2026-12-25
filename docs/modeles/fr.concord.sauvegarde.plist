@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Sauvegarde automatique de la base de Concord sur Mac (chaque jour à 3 h 30, ou au réveil du Mac sinon).
+  1. Adapte les chemins ci-dessous (ton nom d'utilisateur, l'endroit où se trouve concord-serveur et tes données).
+  2. Copie ce fichier : cp fr.concord.sauvegarde.plist ~/Library/LaunchAgents/
+  3. Active-le : launchctl load ~/Library/LaunchAgents/fr.concord.sauvegarde.plist
+  4. Pour l'arrêter : launchctl unload ~/Library/LaunchAgents/fr.concord.sauvegarde.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>fr.concord.sauvegarde</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/arka/RustroverProjects/Concord-tauri/serveur/target/release/concord-serveur</string>
+    <string>sauvegarde-auto</string>
+    <string>/Users/arka/Sauvegardes-Concord</string>
+    <string>--garder</string>
+    <string>14</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CONCORD_DONNEES</key>
+    <string>/Users/arka/RustroverProjects/Concord-tauri/serveur/donnees</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>/tmp/concord-sauvegarde.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/concord-sauvegarde.log</string>
+</dict>
+</plist>

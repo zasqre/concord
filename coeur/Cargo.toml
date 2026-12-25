@@ -1,0 +1,43 @@
+[package]
+name = "concord-coeur"
+version = "0.1.0"
+edition = "2021"
+description = "Cœur du client Concord : réseau, chiffrement de bout en bout, état local. Aucune dépendance à Tauri."
+
+[lib]
+name = "concord_coeur"
+path = "src/lib.rs"
+
+[dependencies]
+concord-protocole = { path = "../protocole" }
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+futures-util = "0.3"
+getrandom = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1.55.0", features = ["full"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+tracing = "0.1.45"
+url = "2.5"
+vodozemac = "0.12"
+
+[features]
+# Uniquement pour les tests : permet d'envoyer une enveloppe truquée pour vérifier que le destinataire la refuse.
+bancs-essai = []
+
+[dev-dependencies]
+concord-coeur = { path = ".", features = ["bancs-essai"] }
+axum = "0.8.9"
+concord-serveur = { path = "../serveur" }
+tower-http = { version = "0.7.1", features = ["fs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }

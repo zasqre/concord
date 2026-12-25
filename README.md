@@ -1,5 +1,25 @@
 # Concord (version Tauri)
 
+> **Concord complet : serveur, comptes, communautés, messages privés chiffrés, appels.**
+> Lis d'abord `docs/` : [GUIDE-SERVEUR.md](docs/GUIDE-SERVEUR.md) (lancer le serveur),
+> [ARCHITECTURE.md](docs/ARCHITECTURE.md) (comment c'est fait, ce qui a été testé),
+> [SECURITE.md](docs/SECURITE.md) (ce qui est protégé, ce qui ne l'est pas),
+> [IDEES.md](docs/IDEES.md) (la suite possible).
+>
+> **Avant d'inviter du monde, lis [RGPD.md](docs/RGPD.md)** : tu deviens responsable des données des gens.
+> Il y a aussi un [registre à remplir](docs/REGISTRE-TRAITEMENTS.md), une
+> [procédure en cas de fuite](docs/VIOLATION-DE-DONNEES.md) et un
+> [exemple de la politique](docs/POLITIQUE-EXEMPLE.md) que verront tes utilisateurs.
+>
+> | Dossier | Contenu |
+> |---|---|
+> | `serveur/` | Le serveur (Rust, axum, SQLite) |
+> | `coeur/` | Le client sans interface : réseau, chiffrement des messages privés, stockage chiffré |
+> | `protocole/` | Les types partagés par le serveur et le cœur |
+> | `src-tauri/` | L'application (colle entre la fenêtre et le cœur, mises à jour) |
+> | `src/` | L'interface HTML / CSS / JS |
+> | `tests/` | Tests de l'interface et tests de bout en bout |
+
 Messagerie de salons : **moteur en Rust**, **interface en HTML / CSS / JavaScript**, le tout dans une vraie application Mac grâce à [Tauri 2](https://v2.tauri.app).
 
 ```
@@ -134,8 +154,8 @@ Dans l'onglet **Actions** du dépôt, tu vois GitHub compiler (10 à 20 min). En
 ### Limites à connaître
 
 - **Pas de certificat Apple** (il coûte 99 $/an) : sur le Mac d'un ami, le premier lancement depuis un `.dmg` téléchargé est bloqué par macOS. Il faut ouvrir *Réglages Système → Confidentialité et sécurité* et cliquer « Ouvrir quand même » (ou faire un clic droit sur l'appli → *Ouvrir*). Si macOS dit que l'app est « endommagée », lance `xattr -cr /Applications/Concord.app` dans le terminal. Les mises à jour suivantes, téléchargées par l'appli elle-même, ne devraient pas déclencher ce blocage (à vérifier sur ton Mac, je n'ai pas pu le tester).
-- Les versions Windows/Linux ne sont pas dans `publier.yml` : pour les ajouter, il faut ajouter des lignes à `matrix` dans `.github/workflows/publier.yml` (voir la documentation de `tauri-action`).
-- Les messages sont pour l'instant **enregistrés sur ton Mac seulement** : le serveur (Raspberry Pi) viendra plus tard.
+- **Windows** : le fichier de publication actuel ne compile que pour Mac. Pour ajouter Windows, tape **une fois** `./activer-windows.sh` (il remplace `.github/workflows/publier.yml` par la version Mac + Windows de `docs/modeles/`), puis `./publier.sh` comme d'habitude : GitHub produira aussi un installateur `.exe`. Si `git push` répond à propos de « workflow scope », tape d'abord `gh auth refresh -s workflow`. Sans certificat de signature, Windows affiche « Windows a protégé votre ordinateur » : cliquer *Informations complémentaires* puis *Exécuter quand même*. Cette version n'a **pas** été essayée sur un vrai Windows (voir `docs/ARCHITECTURE.md`).
+- **Linux** n'est pas publié (il suffirait d'ajouter une ligne `ubuntu-22.04` à la matrice et d'installer les bibliothèques de WebKitGTK).
 
 ### Dépannage
 

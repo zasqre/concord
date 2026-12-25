@@ -1,0 +1,12 @@
+# Lance la sauvegarde chaque nuit (voir concord-sauvegarde.service).
+[Unit]
+Description=Sauvegarde nocturne de Concord
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15min
+# Si le Raspberry était éteint à 3 h 30, la sauvegarde part au prochain démarrage.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

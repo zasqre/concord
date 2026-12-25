@@ -1,0 +1,950 @@
+//! Contrat entre le serveur Concord et l'application.
+//!
+//! Tout ce qui voyage sur le réseau (requêtes, réponses, événements en direct)
+//! est défini ICI, une seule fois. Le serveur et l'application utilisent les
+//! mêmes types : si l'un change, l'autre ne compile plus, donc pas de décalage.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub type Id = String;
+
+/// Numéro du protocole : le client refuse un serveur trop différent.
+pub const VERSION_PROTOCOLE: u32 = 1;
+
+/// Numéro de la politique de confidentialité. À augmenter dès que le TEXTE change vraiment :
+/// chaque personne devra alors la relire et l'accepter de nouveau.
+pub const VERSION_POLITIQUE: u32 = 1;
+
+/// Âge minimum pour créer un compte (âge du consentement numérique en France).
+pub const AGE_MINIMUM: u32 = 15;
+
+// ───────────────────────────── Limites ─────────────────────────────
+
+pub mod limites {
+    pub const PSEUDO_MIN: usize = 3;
+    pub const PSEUDO_MAX: usize = 24;
+    pub const MDP_MIN: usize = 10;
+    pub const MDP_MAX: usize = 128;
+    pub const MESSAGE_MAX: usize = 4000;
+    pub const NOM_MAX: usize = 32;
+    pub const SUJET_MAX: usize = 200;
+    pub const SURNOM_MAX: usize = 32;
+    pub const APROPOS_MAX: usize = 160;
+    pub const STATUT_TEXTE_MAX: usize = 60;
+    pub const RAISON_MAX: usize = 200;
+    pub const EMOJI_MAX_OCTETS: usize = 16;
+    pub const REACTIONS_DIFFERENTES_MAX: usize = 20;
+    pub const PAGE_DEFAUT: u32 = 50;
+    pub const PAGE_MAX: u32 = 100;
+    /// Taille maximale d'un message de signalisation d'appel (offre, réponse, ICE).
+    pub const SIGNAL_MAX_OCTETS: usize = 16 * 1024;
+    /// Taille maximale du corps chiffré d'un message privé (texte base64).
+    pub const MP_CORPS_MAX: usize = 32 * 1024;
+    pub const CLES_UNIQUES_MAX: usize = 100;
+    /// Règles d'une communauté.
+    pub const REGLES_MAX: usize = 2000;
+    pub const FICHIERS_PAR_MESSAGE_MAX: usize = 4;
+    pub const NOM_FICHIER_MAX: usize = 100;
+    pub const SIGNALEMENT_DETAILS_MAX: usize = 300;
+    /// Place totale qu'une personne peut occuper avec ses fichiers (octets).
+    pub const FICHIERS_QUOTA_OCTETS: u64 = 100 * 1024 * 1024;
+    pub const APPAREILS_MAX: usize = 10;
+}
+
+// ───────────────────────────── Permissions ─────────────────────────────
+
+/// Les permissions sont des bits dans un entier : une case par droit.
+pub mod perms {
+    pub const VOIR_SALON: u64 = 1 << 0;
+    pub const ENVOYER_MESSAGES: u64 = 1 << 1;
+    pub const LIRE_HISTORIQUE: u64 = 1 << 2;
+    pub const REAGIR: u64 = 1 << 3;
+    pub const GERER_MESSAGES: u64 = 1 << 4;
+    pub const CONNEXION_VOCALE: u64 = 1 << 5;
+    pub const PARLER: u64 = 1 << 6;
+    pub const VIDEO: u64 = 1 << 7;
+    pub const PARTAGE_ECRAN: u64 = 1 << 8;
+    pub const COUPER_AUTRES: u64 = 1 << 9;
+    pub const CREER_INVITATION: u64 = 1 << 10;
+    pub const EXCLURE: u64 = 1 << 11;
+    pub const BANNIR: u64 = 1 << 12;
+    pub const METTRE_EN_SOURDINE: u64 = 1 << 13;
+    pub const GERER_SALONS: u64 = 1 << 14;
+    pub const GERER_ROLES: u64 = 1 << 15;
+    pub const GERER_COMMUNAUTE: u64 = 1 << 16;
+    pub const VOIR_JOURNAL: u64 = 1 << 17;
+    pub const ADMINISTRATEUR: u64 = 1 << 18;
+
+    /// Tous les bits qui existent. Tout autre bit est refusé.
+    pub const TOUTES: u64 = (1 << 19) - 1;
+
+    /// Droits des membres ordinaires (le rôle « tout le monde »).
+    pub const DEFAUT: u64 = VOIR_SALON
+        | ENVOYER_MESSAGES
+        | LIRE_HISTORIQUE
+        | REAGIR
+        | CONNEXION_VOCALE
+        | PARLER
+        | VIDEO
+        | PARTAGE_ECRAN
+        | CREER_INVITATION;
+
+    /// Droits qui ne s'appliquent qu'à un salon (les seuls qu'un salon peut changer).
+    pub const DE_SALON: u64 = VOIR_SALON
+        | ENVOYER_MESSAGES
+        | LIRE_HISTORIQUE
+        | REAGIR
+        | GERER_MESSAGES
+        | CONNEXION_VOCALE
+        | PARLER
+        | VIDEO
+        | PARTAGE_ECRAN
+        | COUPER_AUTRES;
+}
+
+// ───────────────────────────── Erreurs ─────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CorpsErreur {
+    pub erreur: DetailErreur,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DetailErreur {
+    /// Code stable lisible par la machine (`non_authentifie`, `interdit`, `introuvable`…).
+    pub code: String,
+    /// Phrase lisible par l'humain.
+    pub message: String,
+    /// Pour `trop_de_requetes` : dans combien de secondes réessayer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reessayer_dans: Option<u64>,
+}
+
+// ───────────────────────────── Utilisateurs ─────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Statut {
+    #[default]
+    EnLigne,
+    Absent,
+    NePasDeranger,
+    Invisible,
+}
+
+impl Statut {
+    pub fn en_texte(self) -> &'static str {
+        match self {
+            Statut::EnLigne => "en-ligne",
+            Statut::Absent => "absent",
+            Statut::NePasDeranger => "ne-pas-deranger",
+            Statut::Invisible => "invisible",
+        }
+    }
+    pub fn depuis_texte(t: &str) -> Option<Statut> {
+        Some(match t {
+            "en-ligne" => Statut::EnLigne,
+            "absent" => Statut::Absent,
+            "ne-pas-deranger" => Statut::NePasDeranger,
+            "invisible" => Statut::Invisible,
+            _ => return None,
+        })
+    }
+}
+
+/// Ce que les autres voient de quelqu'un.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UtilisateurPublic {
+    pub id: Id,
+    pub pseudo: String,
+    /// `en-ligne`, `absent`, `ne-pas-deranger` ou `hors-ligne` (l'invisible apparaît hors ligne).
+    pub presence: String,
+    pub statut_texte: String,
+    pub apropos: String,
+}
+
+/// Ton propre compte.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Moi {
+    pub id: Id,
+    pub pseudo: String,
+    pub cree_le: i64,
+    pub statut: Statut,
+    pub statut_texte: String,
+    pub statut_expire: Option<i64>,
+    pub apropos: String,
+    pub proprietaire_instance: bool,
+    /// Dernière version de la politique de confidentialité acceptée (0 = jamais).
+    pub politique_acceptee: u32,
+    /// `true` si un code de secours existe (le code lui-même n'est jamais renvoyé).
+    pub a_code_secours: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Inscription {
+    pub pseudo: String,
+    pub mot_de_passe: String,
+    #[serde(default)]
+    pub code_invitation: Option<String>,
+    /// Version de la politique de confidentialité que la personne a lue et acceptée.
+    #[serde(default)]
+    pub politique_acceptee: Option<u32>,
+    /// La personne déclare avoir au moins `AGE_MINIMUM` ans.
+    #[serde(default)]
+    pub age_confirme: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Connexion {
+    pub pseudo: String,
+    pub mot_de_passe: String,
+    #[serde(default)]
+    pub appareil: Option<String>,
+}
+
+/// Ce que le serveur répond à `GET /api/v1/info` (sans être connecté).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct InfoServeur {
+    pub nom: String,
+    pub version_protocole: u32,
+    /// `true` si on peut s'inscrire sans code d'invitation.
+    pub inscription_ouverte: bool,
+    /// `true` tant qu'aucun compte n'existe : le premier inscrit devient propriétaire.
+    pub premier_demarrage: bool,
+    pub voix_max: u32,
+    pub politique_version: u32,
+    pub age_minimum: u32,
+    /// Taille maximale d'un fichier envoyé, en octets.
+    pub fichier_max_octets: u64,
+}
+
+/// La politique de confidentialité de CE serveur (générée d'après ses vrais réglages).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Confidentialite {
+    pub version: u32,
+    /// Qui est responsable du traitement des données (vide si l'administrateur ne l'a pas renseigné).
+    pub responsable: String,
+    pub contact: String,
+    /// Le texte complet, en Markdown simple.
+    pub texte: String,
+}
+
+/// Un serveur STUN ou TURN à donner à WebRTC (même forme que `RTCIceServer`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ServeurIce {
+    pub urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ReponseIce {
+    pub serveurs: Vec<ServeurIce>,
+    /// Durée de validité des identifiants TURN, en secondes.
+    pub duree_s: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ReponseAuth {
+    pub jeton: String,
+    pub expire_le: i64,
+    pub moi: Moi,
+    /// Code de secours, montré UNE seule fois (à l'inscription, après une récupération ou une régénération).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_secours: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RecupererCompte {
+    pub pseudo: String,
+    pub code_secours: String,
+    pub nouveau_mot_de_passe: String,
+    #[serde(default)]
+    pub appareil: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct DemanderCodeSecours {
+    pub mot_de_passe: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CodeSecours {
+    pub code: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AccepterPolitique {
+    pub version: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ChangerMotDePasse {
+    pub ancien: String,
+    pub nouveau: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SupprimerCompte {
+    pub mot_de_passe: String,
+    /// `true` : efface aussi tous tes messages. `false` : ils restent, sans nom.
+    pub supprimer_messages: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierProfil {
+    #[serde(default)]
+    pub statut: Option<Statut>,
+    #[serde(default)]
+    pub statut_texte: Option<String>,
+    /// `Some(None)` n'existe pas en JSON simple : on utilise 0 pour « jamais ».
+    #[serde(default)]
+    pub statut_expire: Option<i64>,
+    #[serde(default)]
+    pub apropos: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerInvitationInstance {
+    #[serde(default)]
+    pub utilisations: Option<u32>,
+    #[serde(default)]
+    pub duree_s: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CodeInvitation {
+    pub code: String,
+    pub expire_le: Option<i64>,
+    pub utilisations_max: Option<u32>,
+}
+
+// ───────────────────────────── Communautés ─────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Communaute {
+    pub id: Id,
+    pub nom: String,
+    pub proprietaire_id: Id,
+    pub cree_le: i64,
+    /// Tes droits de base ici (avant les réglages propres à chaque salon).
+    pub mes_permissions: u64,
+    /// Règles de la communauté (vide : pas de règles à accepter).
+    #[serde(default)]
+    pub regles: String,
+    #[serde(default)]
+    pub regles_version: u32,
+    /// `true` si tu as accepté la version actuelle des règles (ou s'il n'y en a pas).
+    #[serde(default)]
+    pub regles_acceptees: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GenreSalon {
+    Texte,
+    Vocal,
+}
+
+impl GenreSalon {
+    pub fn en_texte(self) -> &'static str {
+        match self {
+            GenreSalon::Texte => "texte",
+            GenreSalon::Vocal => "vocal",
+        }
+    }
+    pub fn depuis_texte(t: &str) -> Option<GenreSalon> {
+        match t {
+            "texte" => Some(GenreSalon::Texte),
+            "vocal" => Some(GenreSalon::Vocal),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Salon {
+    pub id: Id,
+    pub communaute_id: Id,
+    pub nom: String,
+    pub genre: GenreSalon,
+    pub sujet: String,
+    pub position: i32,
+    pub mode_lent_s: u32,
+    /// Tes droits dans CE salon (réglages du salon compris).
+    pub mes_permissions: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Role {
+    pub id: Id,
+    pub communaute_id: Id,
+    pub nom: String,
+    /// Couleur `#rrggbb`, ou vide.
+    pub couleur: String,
+    pub position: i32,
+    pub permissions: u64,
+    /// `true` pour le rôle « tout le monde » (impossible à supprimer).
+    pub defaut: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Membre {
+    pub utilisateur: UtilisateurPublic,
+    pub surnom: Option<String>,
+    pub roles: Vec<Id>,
+    pub rejoint_le: i64,
+    pub sourdine_jusqua: Option<i64>,
+}
+
+/// Tout ce dont l'application a besoin pour afficher une communauté.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct DetailCommunaute {
+    pub communaute: Communaute,
+    pub salons: Vec<Salon>,
+    pub roles: Vec<Role>,
+    pub nb_membres: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerCommunaute {
+    pub nom: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierCommunaute {
+    #[serde(default)]
+    pub nom: Option<String>,
+    /// Chaîne vide = supprimer les règles. Toute modification oblige chacun à les accepter de nouveau.
+    #[serde(default)]
+    pub regles: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SupprimerCommunaute {
+    /// Il faut retaper le nom exact pour confirmer.
+    pub confirmation: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerSalon {
+    pub nom: String,
+    pub genre: GenreSalon,
+    #[serde(default)]
+    pub sujet: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct TransfererCommunaute {
+    pub utilisateur_id: Id,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierSalon {
+    #[serde(default)]
+    pub nom: Option<String>,
+    #[serde(default)]
+    pub sujet: Option<String>,
+    #[serde(default)]
+    pub mode_lent_s: Option<u32>,
+    #[serde(default)]
+    pub position: Option<i32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CibleDroits {
+    Role,
+    Membre,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DroitsSalon {
+    pub autoriser: u64,
+    pub refuser: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DroitsSalonCible {
+    pub cible: CibleDroits,
+    pub cible_id: Id,
+    pub autoriser: u64,
+    pub refuser: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerRole {
+    pub nom: String,
+    #[serde(default)]
+    pub couleur: Option<String>,
+    #[serde(default)]
+    pub permissions: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierRole {
+    #[serde(default)]
+    pub nom: Option<String>,
+    #[serde(default)]
+    pub couleur: Option<String>,
+    #[serde(default)]
+    pub permissions: Option<u64>,
+    #[serde(default)]
+    pub position: Option<i32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierMembre {
+    /// Chaîne vide = retirer le surnom.
+    #[serde(default)]
+    pub surnom: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Sanction {
+    #[serde(default)]
+    pub raison: Option<String>,
+    /// Pour la mise en sourdine : durée en secondes (max 28 jours).
+    #[serde(default)]
+    pub duree_s: Option<u64>,
+    /// Pour le bannissement : efface les messages des N derniers jours (0 à 7).
+    #[serde(default)]
+    pub effacer_messages_jours: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Banni {
+    pub utilisateur_id: Id,
+    pub pseudo: String,
+    pub raison: String,
+    pub par: Option<Id>,
+    pub cree_le: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerInvitation {
+    #[serde(default)]
+    pub utilisations_max: Option<u32>,
+    #[serde(default)]
+    pub duree_s: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Invitation {
+    pub code: String,
+    pub communaute_id: Id,
+    pub cree_par: Option<Id>,
+    pub cree_le: i64,
+    pub expire_le: Option<i64>,
+    pub utilisations_max: Option<u32>,
+    pub utilisations: u32,
+}
+
+/// Ce qu'on montre avant de rejoindre (pas d'identifiant interne).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ApercuInvitation {
+    pub communaute_nom: String,
+    pub nb_membres: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EntreeJournal {
+    pub id: Id,
+    pub acteur_id: Option<Id>,
+    pub acteur_pseudo: Option<String>,
+    pub action: String,
+    pub cible_id: Option<Id>,
+    pub details: String,
+    pub cree_le: i64,
+}
+
+// ───────────────────────────── Messages ─────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ApercuReponse {
+    pub id: Id,
+    pub auteur_pseudo: String,
+    pub extrait: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Reaction {
+    pub emoji: String,
+    pub utilisateurs: Vec<Id>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Message {
+    pub id: Id,
+    pub salon_id: Id,
+    pub auteur_id: Option<Id>,
+    pub auteur_pseudo: String,
+    pub texte: String,
+    /// Millisecondes depuis 1970.
+    pub cree_le: i64,
+    pub modifie_le: Option<i64>,
+    /// Identifiant de ce à quoi il répond (même si le message cité a été supprimé).
+    pub reponse_a: Option<Id>,
+    /// Présent seulement si le message cité existe encore.
+    pub apercu_reponse: Option<ApercuReponse>,
+    /// Si c'est une réponse dans un fil : le message d'origine du fil.
+    pub fil_de: Option<Id>,
+    pub aussi_dans_salon: bool,
+    pub nb_reponses_fil: u32,
+    pub reactions: Vec<Reaction>,
+    /// Numéro choisi par l'application pour éviter les doublons à l'envoi.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<String>,
+    #[serde(default)]
+    pub fichiers: Vec<PieceJointe>,
+}
+
+/// Un fichier attaché à un message (le contenu se télécharge à part).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PieceJointe {
+    pub id: Id,
+    pub nom: String,
+    /// Type reconnu par le serveur : `image/png`, `image/jpeg`, `image/gif`, `image/webp`
+    /// ou `application/octet-stream` pour tout le reste.
+    pub genre: String,
+    pub taille: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct EnvoyerMessage {
+    pub texte: String,
+    /// Identifiants de fichiers déjà envoyés dans ce salon (voir `POST /salons/{id}/fichiers`).
+    #[serde(default)]
+    pub fichiers: Vec<Id>,
+    #[serde(default)]
+    pub reponse_a: Option<Id>,
+    #[serde(default)]
+    pub fil_de: Option<Id>,
+    #[serde(default)]
+    pub aussi_dans_salon: bool,
+    #[serde(default)]
+    pub nonce: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierMessage {
+    pub texte: String,
+}
+
+// ───────────────────────────── Signalements ─────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Signaler {
+    /// `spam`, `harcelement`, `illegal`, `autre`.
+    pub motif: String,
+    #[serde(default)]
+    pub details: Option<String>,
+}
+
+pub const MOTIFS_SIGNALEMENT: &[&str] = &["spam", "harcelement", "illegal", "autre"];
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Signalement {
+    pub id: Id,
+    pub communaute_id: Id,
+    pub salon_id: Id,
+    pub salon_nom: String,
+    pub message_id: Id,
+    /// Texte du message tel qu'il est en ce moment.
+    pub message_texte: String,
+    pub auteur_id: Option<Id>,
+    pub auteur_pseudo: String,
+    pub signale_par: Option<Id>,
+    pub signale_par_pseudo: String,
+    pub motif: String,
+    pub details: String,
+    pub cree_le: i64,
+    /// `None` tant que personne ne l'a traité.
+    pub traite_le: Option<i64>,
+    pub traite_par_pseudo: Option<String>,
+    /// `traite` ou `classe` (aucune suite).
+    pub decision: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct TraiterSignalement {
+    /// `traite` ou `classe`.
+    pub decision: String,
+}
+
+// ───────────────────────────── Messages privés chiffrés ─────────────────────────────
+
+/// Clés publiques d'un appareil (les clés secrètes ne quittent jamais l'appareil).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AppareilPublic {
+    pub appareil_id: String,
+    /// Curve25519, base64 sans remplissage.
+    pub cle_identite: String,
+    /// Ed25519, base64 sans remplissage.
+    pub cle_signature: String,
+    /// Signature de l'appareil sur ses propres clés.
+    pub signature: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CleUnique {
+    pub cle_id: String,
+    pub cle: String,
+    pub signature: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct EnregistrerAppareil {
+    pub appareil: AppareilPublic,
+    pub cles_uniques: Vec<CleUnique>,
+    #[serde(default)]
+    pub cle_secours: Option<CleUnique>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ReponseCles {
+    pub cles_uniques_restantes: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ReclamerCle {
+    pub utilisateur_id: Id,
+    pub appareil_id: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CleReclamee {
+    pub appareil: AppareilPublic,
+    pub cle: CleUnique,
+    /// `true` si c'était la clé de secours (plus de clé à usage unique disponible).
+    pub secours: bool,
+}
+
+/// Un message chiffré pour UN appareil précis.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MpPourAppareil {
+    pub appareil_id: String,
+    /// 0 = premier message d'une session, 1 = message normal (convention Olm).
+    pub genre: u8,
+    /// Message chiffré, base64. Le serveur ne peut PAS le lire.
+    pub corps: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct EnvoyerMp {
+    pub a_utilisateur: Id,
+    pub de_appareil: String,
+    pub messages: Vec<MpPourAppareil>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MpRecu {
+    pub id: Id,
+    pub de_utilisateur: Id,
+    pub de_appareil: String,
+    pub a_appareil: String,
+    pub genre: u8,
+    pub corps: String,
+    pub cree_le: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AccuserMp {
+    pub ids: Vec<Id>,
+}
+
+// ───────────────────────────── Temps réel (WebSocket) ─────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ParticipantVoix {
+    pub utilisateur_id: Id,
+    pub pseudo: String,
+    pub muet: bool,
+    pub sourd: bool,
+    pub camera: bool,
+    pub ecran: bool,
+    /// Rendu muet par un modérateur (le client doit l'appliquer).
+    pub muet_force: bool,
+}
+
+/// Ce que le client envoie au serveur sur la connexion en direct.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "t", content = "d", rename_all = "snake_case")]
+pub enum CommandeWs {
+    Auth { jeton: String, appareil_id: Option<String> },
+    Ping,
+    Frappe { salon_id: Id },
+    VoixRejoindre { salon_id: Id },
+    VoixQuitter,
+    VoixEtat { muet: bool, sourd: bool, camera: bool, ecran: bool },
+    VoixCouper { salon_id: Id, utilisateur_id: Id, muet: bool },
+    /// Message de coordination d'appel (offre, réponse, candidat ICE…) pour un autre participant.
+    Signal { a: Id, donnees: Value },
+    AppelInviter { a: Id },
+    AppelRepondre { appel_id: Id, accepter: bool },
+    AppelTerminer { appel_id: Id },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EtatAppel {
+    Sonne,
+    EnCours,
+    Termine,
+    Refuse,
+    Manque,
+}
+
+/// Ce que le serveur envoie au client en direct.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "t", content = "d", rename_all = "snake_case")]
+pub enum Evenement {
+    Pret { utilisateur_id: Id, battement_s: u32 },
+    Pong,
+    MessageCree(Message),
+    MessageModifie(Message),
+    MessageSupprime { salon_id: Id, id: Id, fil_de: Option<Id> },
+    ReactionMaj { salon_id: Id, message_id: Id, reactions: Vec<Reaction> },
+    SalonMaj(Salon),
+    SalonSupprime { communaute_id: Id, id: Id },
+    CommunauteMaj(Communaute),
+    CommunauteSupprimee { id: Id },
+    MembreMaj { communaute_id: Id, membre: Membre },
+    MembreParti { communaute_id: Id, utilisateur_id: Id, raison: String },
+    RoleMaj(Role),
+    RoleSupprime { communaute_id: Id, id: Id },
+    Presence { utilisateur_id: Id, presence: String, statut_texte: String },
+    Frappe { salon_id: Id, utilisateur_id: Id },
+    VoixEtat { communaute_id: Id, salon_id: Id, participants: Vec<ParticipantVoix> },
+    Signal { de: Id, donnees: Value },
+    AppelEntrant { appel_id: Id, de: Id, de_pseudo: String },
+    AppelEtat { appel_id: Id, etat: EtatAppel, avec: Id },
+    MpNouveau { id: Id, de_utilisateur: Id },
+    /// Il y a des signalements à regarder dans cette communauté (envoyé à ceux qui peuvent les traiter).
+    SignalementsMaj { communaute_id: Id, ouverts: u32 },
+    /// Une commande reçue par WebSocket a échoué (salon vocal plein, droit manquant…).
+    Erreur { commande: String, code: String, message: String },
+    /// Le serveur ferme la connexion (session révoquée, trop lent…).
+    Fermeture { raison: String },
+}
+
+// ───────────────────────────── Texte ─────────────────────────────
+
+/// Caractères invisibles ou qui inversent le sens de lecture : ils servent à se faire passer
+/// pour quelqu'un d'autre (« Admin » + espace de largeur nulle), à écrire des messages
+/// invisibles ou à cacher du texte. On les refuse partout.
+/// (Le « liant » U+200D et le « non-liant » U+200C restent permis : les emojis composés
+/// et l'écriture persane en ont besoin.)
+pub fn caractere_dangereux(c: char) -> bool {
+    matches!(c,
+        '\u{200B}'                    // espace de largeur nulle
+        | '\u{2060}'..='\u{2064}'      // joint de mots, opérateurs invisibles
+        | '\u{FEFF}'                   // marque d'ordre des octets
+        | '\u{180E}'                   // séparateur mongol
+        | '\u{202A}'..='\u{202E}'      // inclusions et forçages de direction
+        | '\u{2066}'..='\u{2069}'      // isolats de direction
+        | '\u{2028}' | '\u{2029}'      // séparateurs de ligne et de paragraphe
+        | '\u{FFF9}'..='\u{FFFB}'      // annotations interlinéaires
+        | '\u{E0000}'..='\u{E007F}'    // caractères « étiquette » (texte caché)
+        | '\u{E0100}'..='\u{E01EF}'    // sélecteurs de variation supplémentaires
+    )
+}
+
+/// Texte sans caractère de contrôle (sauf retour à la ligne et tabulation si `multiligne`)
+/// et sans caractère invisible ou trompeur.
+pub fn texte_propre(s: &str, multiligne: bool) -> bool {
+    s.chars().all(|c| {
+        if c == '\n' || c == '\t' || c == '\r' {
+            multiligne
+        } else {
+            !c.is_control() && !caractere_dangereux(c)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permissions_par_defaut_ne_donnent_aucun_droit_de_moderation() {
+        let dangereux = perms::EXCLURE
+            | perms::BANNIR
+            | perms::METTRE_EN_SOURDINE
+            | perms::GERER_SALONS
+            | perms::GERER_ROLES
+            | perms::GERER_COMMUNAUTE
+            | perms::ADMINISTRATEUR
+            | perms::GERER_MESSAGES;
+        assert_eq!(perms::DEFAUT & dangereux, 0);
+        assert_eq!(perms::DEFAUT & !perms::TOUTES, 0);
+    }
+
+    #[test]
+    fn statut_aller_retour() {
+        for s in [Statut::EnLigne, Statut::Absent, Statut::NePasDeranger, Statut::Invisible] {
+            assert_eq!(Statut::depuis_texte(s.en_texte()), Some(s));
+            let json = serde_json::to_string(&s).unwrap();
+            assert_eq!(json, format!("\"{}\"", s.en_texte()));
+        }
+    }
+
+    #[test]
+    fn les_champs_inconnus_sont_refuses() {
+        let r: Result<Connexion, _> =
+            serde_json::from_str(r#"{"pseudo":"a","mot_de_passe":"b","admin":true}"#);
+        assert!(r.is_err(), "un champ inattendu doit être rejeté (anti mass-assignment)");
+    }
+
+    #[test]
+    fn evenement_aller_retour() {
+        let e = Evenement::MessageSupprime { salon_id: "s".into(), id: "m".into(), fil_de: None };
+        let t = serde_json::to_string(&e).unwrap();
+        let e2: Evenement = serde_json::from_str(&t).unwrap();
+        assert_eq!(e, e2);
+    }
+
+    #[test]
+    fn texte_propre_refuse_invisibles_et_controles() {
+        assert!(texte_propre("bonjour é 😀 👨\u{200D}👩", false));
+        assert!(!texte_propre("a\u{200B}b", true));
+        assert!(!texte_propre("a\u{202E}b", true));
+        assert!(!texte_propre("a\u{E0041}b", true));
+        assert!(!texte_propre("a\u{0}b", true));
+        assert!(!texte_propre("a\nb", false));
+        assert!(texte_propre("a\nb", true));
+    }
+}

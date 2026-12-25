@@ -1,5 +1,16 @@
 node_modules/
 src-tauri/target/
+# Projets Rust indépendants : leurs dossiers de compilation
+protocole/target/
+serveur/target/
+coeur/target/
+# Les données du serveur (base + clé) ne vont JAMAIS sur GitHub
+serveur/donnees/
+donnees/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
 src-tauri/gen/
 .DS_Store
 # Ta clé privée de signature ne doit JAMAIS être envoyée sur GitHub.

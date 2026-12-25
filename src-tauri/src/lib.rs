@@ -1,15 +1,21 @@
 //! Concord — le moteur Rust de l'application.
 //!
 //! L'interface (HTML/CSS/JS, dossier `../src`) demande au Rust trois choses :
-//!   - `charger`          : lire un fichier de données ;
-//!   - `sauvegarder`      : écrire un fichier de données ;
-//!   - `dossier_donnees`  : dire où sont rangés ces fichiers.
+//!
+//! - `charger` : lire un fichier de données ;
+//! - `sauvegarder` : écrire un fichier de données ;
+//! - `dossier_donnees` : dire où sont rangés ces fichiers.
+//!
 //! Les mises à jour sont gérées par le plugin officiel `tauri-plugin-updater`.
 
 mod stockage;
 
+use concord_coeur::commandes::{Appli, Emetteur, ErreurCommande};
+use concord_coeur::stockage::Coffre;
+use serde_json::Value;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Dossier où Concord range ses fichiers.
 /// macOS : ~/Library/Application Support/com.concord.messagerie
@@ -44,24 +50,57 @@ fn dossier_donnees(app: AppHandle) -> Result<String, String> {
     Ok(dossier_app(&app)?.display().to_string())
 }
 
+/// L'unique porte entre l'interface et le cœur réseau/chiffrement : `invoke("concord", { commande, args })`.
+/// Le jeton de session et les clés restent dans le Rust ; l'interface ne reçoit que des résultats.
+#[tauri::command]
+async fn concord(appli: State<'_, Arc<Appli>>, commande: String, args: Option<Value>) -> Result<Value, ErreurCommande> {
+    appli.executer(&commande, args.unwrap_or(Value::Null)).await
+}
+
+/// Où garder la clé qui chiffre les données locales : le trousseau du système sur Mac et Windows,
+/// un fichier privé ailleurs.
+fn creer_coffre(dossier: &std::path::Path) -> Arc<dyn Coffre> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let _ = dossier;
+        Arc::new(concord_coeur::stockage::CoffreTrousseau::nouveau("com.concord.messagerie"))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Arc::new(concord_coeur::stockage::CoffreFichier::nouveau(dossier.join("cles")))
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
         // Permet à l'interface de relancer l'app après une mise à jour.
-        .plugin(tauri_plugin_process::init());
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            let dossier = dossier_app(app.handle())?.join("reseau");
+            let coffre = creer_coffre(&dossier);
+            let handle = app.handle().clone();
+            let emetteur: Emetteur = Arc::new(move |nom: &str, valeur: Value| {
+                let _ = handle.emit(nom, valeur);
+            });
+            // Fichiers reçus et export des données : toujours dans « Téléchargements », choisi ici et jamais par la page web.
+            let mut appli = Appli::nouvelle(dossier, coffre, emetteur);
+            if let Ok(d) = app.path().download_dir() {
+                appli = appli.avec_telechargements(d);
+            }
+            app.manage(Arc::new(appli));
+            Ok(())
+        });
 
     // Le système de mise à jour n'existe que sur ordinateur (pas sur téléphone).
     #[cfg(desktop)]
     {
-        builder = builder.setup(|app| {
-            app.handle()
-                .plugin(tauri_plugin_updater::Builder::new().build())?;
-            Ok(())
-        });
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
 
     builder
-        .invoke_handler(tauri::generate_handler![charger, sauvegarder, dossier_donnees])
+        .invoke_handler(tauri::generate_handler![charger, sauvegarder, dossier_donnees, concord])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Concord");
 }
