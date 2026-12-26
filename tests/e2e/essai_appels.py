@@ -111,8 +111,15 @@ with Monde(["alice", "bob", "carol"]) as m:
     pb.wait_for_selector('#barre-vocale[data-etat="ok"]', timeout=20000)
     b.verifier(attendre_lien(pa, 1)["liens_audio_ok"] == 1 and attendre_lien(pb, 1)["liens_audio_ok"] == 1, "le son circule dans les deux sens dans l'appel direct")
     pb.click("#appel-raccrocher")
+    pb.wait_for_selector("#barre-vocale", state="hidden", timeout=10000)
+    # Quitter n'interrompt PAS l'appel de l'autre personne : alice reste dans l'appel, seule, avec un compte à rebours.
+    pa.wait_for_function("document.querySelector('#appel-attente-texte')?.innerText.includes('a quitté')", timeout=10000)
+    b.verifier(pa.locator("#barre-vocale:not([hidden])").count() == 1, "quand bob quitte, l'appel reste ouvert chez alice")
+    pa.wait_for_function("/se ferme dans [0-4]:\\d\\d/.test(document.querySelector('#appel-compte')?.innerText || '')", timeout=10000)
+    b.verifier(True, "alice voit le compte à rebours avant la fermeture")
+    pa.click("#appel-raccrocher")
     pa.wait_for_selector("#barre-vocale", state="hidden", timeout=10000)
-    b.verifier(True, "quand bob raccroche, l'appel se termine aussi chez alice")
+    b.verifier(True, "quand alice quitte aussi, plus personne : l'appel est terminé")
 
     print("— appel direct : refuser")
     pa.evaluate("document.querySelector('#appel')?.hidden || 0")

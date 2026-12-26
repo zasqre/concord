@@ -147,6 +147,20 @@ impl Etat {
         })
     }
 
+    /// Coupe les connexions d'une session et prévient les autres que la personne est partie.
+    pub fn fermer_session(&self, jeton_hash: &str, raison: &str) {
+        for uid in self.hub.fermer_session(jeton_hash, raison) {
+            self.annoncer_presence(&uid);
+        }
+    }
+
+    /// Coupe toutes les connexions d'une personne (sauf celles d'une session) et annonce son départ si elle n'en a plus.
+    pub fn fermer_utilisateur(&self, utilisateur: &str, sauf_jeton_hash: Option<&str>, raison: &str) {
+        for uid in self.hub.fermer_utilisateur(utilisateur, sauf_jeton_hash, raison) {
+            self.annoncer_presence(&uid);
+        }
+    }
+
     pub fn annoncer_presence(&self, utilisateur: &str) {
         let Ok(voisins) = self.voisins_en_ligne(utilisateur) else { return };
         let Ok(Some(u)) = self.db.avec(|c| crate::lecteurs::utilisateur_public(c, &self.hub, utilisateur)) else {
@@ -291,23 +305,25 @@ impl Hub {
     }
 
     /// Coupe les connexions d'une session (déconnexion, session révoquée).
-    pub fn fermer_session(&self, jeton_hash: &str, raison: &str) {
-        self.fermer_si(|c| c.jeton_hash == jeton_hash, raison);
+    /// Renvoie les personnes qui n'ont plus aucune connexion (il faut alors annoncer qu'elles sont hors ligne).
+    pub fn fermer_session(&self, jeton_hash: &str, raison: &str) -> Vec<String> {
+        self.fermer_si(|c| c.jeton_hash == jeton_hash, raison)
     }
 
     /// Coupe toutes les connexions d'un utilisateur, sauf éventuellement celles d'une session.
-    pub fn fermer_utilisateur(&self, utilisateur: &str, sauf_jeton_hash: Option<&str>, raison: &str) {
+    pub fn fermer_utilisateur(&self, utilisateur: &str, sauf_jeton_hash: Option<&str>, raison: &str) -> Vec<String> {
         self.fermer_si(
             |c| c.utilisateur_id == utilisateur && Some(c.jeton_hash.as_str()) != sauf_jeton_hash,
             raison,
-        );
+        )
     }
 
-    fn fermer_si(&self, test: impl Fn(&Connexion) -> bool, raison: &str) {
+    fn fermer_si(&self, test: impl Fn(&Connexion) -> bool, raison: &str) -> Vec<String> {
         let txt = serde_json::to_string(&Evenement::Fermeture { raison: raison.to_string() }).unwrap_or_default();
         let msg = Arc::new(txt);
         let mut m = self.verrou();
-        for v in m.values_mut() {
+        let mut hors_ligne = Vec::new();
+        for (uid, v) in m.iter_mut() {
             v.retain(|c| {
                 if test(c) {
                     let _ = c.tx.try_send(msg.clone());
@@ -316,8 +332,12 @@ impl Hub {
                     true
                 }
             });
+            if v.is_empty() {
+                hors_ligne.push(uid.clone());
+            }
         }
         m.retain(|_, v| !v.is_empty());
+        hors_ligne
     }
 }
 
@@ -335,16 +355,90 @@ pub struct SalonVoix {
     pub participants: Vec<EnVoix>,
 }
 
+/// Une personne seule dans un appel : au bout de ce délai, l'appel se ferme.
+pub const DELAI_SEUL_MS: i64 = 5 * 60_000;
+
+/// Le délai réellement appliqué : 5 minutes, sauf `CONCORD_DELAI_APPEL_SEUL_MS` (entre 1 s et 1 h), qui sert aux essais
+/// automatiques (on n'attend pas 5 minutes pour vérifier que l'appel se ferme).
+pub fn delai_seul_ms() -> i64 {
+    static D: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *D.get_or_init(|| {
+        std::env::var("CONCORD_DELAI_APPEL_SEUL_MS")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .filter(|v| (1000..=3_600_000).contains(v))
+            .unwrap_or(DELAI_SEUL_MS)
+    })
+}
+
+/// Un appel direct entre deux personnes.
+///
+/// Quitter un appel ne le coupe PAS pour l'autre : chacun a une « présence » (la connexion avec laquelle
+/// il est dans l'appel, ou rien s'il est parti ou n'est pas encore venu). L'appel se ferme quand plus
+/// personne n'y est, ou quand une seule personne y reste plus de `DELAI_SEUL_MS`.
 #[derive(Clone, Debug)]
 pub struct Appel {
     pub id: String,
     pub appelant: String,
+    pub pseudo_appelant: String,
     pub appele: String,
+    /// `Sonne` tant que la personne appelée n'est jamais venue, `EnCours` ensuite.
     pub etat: EtatAppel,
-    pub conn_appelant: u64,
+    pub conn_appelant: Option<u64>,
     pub conn_appele: Option<u64>,
     pub cree_le: i64,
+    /// Depuis quand une seule personne (ou aucune) est dans l'appel ; `None` quand ils sont deux.
+    pub seul_depuis: Option<i64>,
 }
+
+impl Appel {
+    pub fn participant(&self, uid: &str) -> bool {
+        self.appelant == uid || self.appele == uid
+    }
+    pub fn autre(&self, uid: &str) -> &str {
+        if self.appelant == uid {
+            &self.appele
+        } else {
+            &self.appelant
+        }
+    }
+    pub fn conn_de(&self, uid: &str) -> Option<u64> {
+        if self.appelant == uid {
+            self.conn_appelant
+        } else if self.appele == uid {
+            self.conn_appele
+        } else {
+            None
+        }
+    }
+    pub fn mettre_conn(&mut self, uid: &str, c: Option<u64>) {
+        if self.appelant == uid {
+            self.conn_appelant = c;
+        } else if self.appele == uid {
+            self.conn_appele = c;
+        }
+    }
+    pub fn presents(&self) -> Vec<String> {
+        let mut v = vec![];
+        if self.conn_appelant.is_some() {
+            v.push(self.appelant.clone());
+        }
+        if self.conn_appele.is_some() {
+            v.push(self.appele.clone());
+        }
+        v
+    }
+    pub fn nb_presents(&self) -> usize {
+        usize::from(self.conn_appelant.is_some()) + usize::from(self.conn_appele.is_some())
+    }
+    /// Quand l'appel se fermera tout seul (si une seule personne y reste).
+    pub fn expire_le(&self) -> Option<i64> {
+        self.seul_depuis.map(|t| t + delai_seul_ms())
+    }
+}
+
+/// Un appel manqué pendant qu'on était hors ligne : (appelant, pseudo, quand).
+pub type AppelManque = (String, String, i64);
 
 #[derive(Default)]
 pub struct VoixInterne {
@@ -352,8 +446,10 @@ pub struct VoixInterne {
     /// Où est chaque utilisateur en ce moment : (salon, connexion).
     pub place: HashMap<String, (String, u64)>,
     pub appels: HashMap<String, Appel>,
-    /// Appel en cours ou qui sonne pour chaque utilisateur.
+    /// L'appel dans lequel chaque utilisateur est PRÉSENT à cet instant (pas ceux qu'il a quittés).
     pub appel_de: HashMap<String, String>,
+    /// Appels manqués par quelqu'un de hors ligne, à lui annoncer à sa prochaine connexion.
+    pub manques: HashMap<String, Vec<AppelManque>>,
 }
 
 #[derive(Default)]

@@ -15,7 +15,7 @@ const { PERMS } = D;
 
 // Les autres modules y branchent leurs fonctions : ainsi chat.js n'a pas besoin de les importer (pas de cycle).
 export const crochets = {
-  ouvrirFil: () => {}, fermerFil: () => {}, envoyerMp: async () => {}, ajoutCommunaute: () => {},
+  ouvrirFil: () => {}, fermerFil: () => {}, envoyerMp: async () => {}, envoyerVocalMp: async () => {}, allerAuMessageMp: async () => {}, ajoutCommunaute: () => {},
   ouvrirAdmin: () => {}, inviter: () => {}, parametresSalon: () => {}, rejoindreVocal: () => {}, quitterVocal: () => {},
   ouvrirMp: () => {}, carteMembre: () => {}, ouvrirRegles: () => {},
 };
@@ -34,7 +34,7 @@ export function abreger(texte, max) {
   return t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t;
 }
 
-function boutonAction(icone, titre, onClick, extra = "") {
+export function boutonAction(icone, titre, onClick, extra = "") {
   const b = el("button", { type: "button", classe: `bouton-rond petit ${extra}`.trim(), title: titre, "aria-label": titre, onClick });
   b.append(iconeEl(icone));
   return b;
@@ -94,8 +94,8 @@ export function afficherEntete() {
 /** Le bouton d'envoi est actif s'il y a du texte ou au moins un fichier prêt (et rien en cours d'envoi). */
 export function majBoutonEnvoyer() {
   const champ = $("#texte-message");
-  const rien = champ.value.trim() === "" && !(etat.vue === "communaute" && F.pretes().length > 0);
-  $("#bouton-envoyer").disabled = champ.disabled || rien || (etat.vue === "communaute" && F.enCours());
+  const rien = champ.value.trim() === "" && F.pretes().length === 0;
+  $("#bouton-envoyer").disabled = champ.disabled || rien || F.enCours();
 }
 
 export function afficherSaisie() {
@@ -114,6 +114,7 @@ export function afficherSaisie() {
   $("#bandeau-regles").hidden = !(salon && reglesAAccepter);
   $("#bouton-joindre").hidden = false;
   $("#bouton-joindre").disabled = !peut;
+  $("#bouton-vocal").disabled = !peut || !D.peut(salon?.mes_permissions, PERMS.JOINDRE_FICHIERS);
   majBoutonEnvoyer();
   $("#form-message").classList.toggle("inactif", !peut);
 }
@@ -346,6 +347,16 @@ export async function envoyer(texte) {
   return true;
 }
 
+/** Envoie un message vocal dans le salon ouvert : le son part comme un fichier, porté par un message sans texte. */
+export async function envoyerVocal(v) {
+  if (!D.salonActuel()) return false;
+  const r = await A.essayer(async () => {
+    const p = await F.envoyerVocalSalon(v);
+    return A.envoyerMessage("", { fichiers: [p.id] });
+  });
+  return Boolean(r);
+}
+
 async function supprimer(m, ligne) {
   const ok = await confirmer({
     titre: "Supprimer ce message ?", texte: D.estMoi(m.auteur_id) ? "Il disparaîtra pour tout le monde." : `Ce message de ${m.auteur_pseudo} disparaîtra pour tout le monde.`,
@@ -409,7 +420,7 @@ function ouvrirPicker(ancre, m) {
 }
 
 /* ---------- Aller à un message (depuis la recherche ou une citation) ---------- */
-function clignoter(noeud) {
+export function clignoter(noeud) {
   if (!noeud) return;
   noeud.classList.remove("flash");
   void noeud.offsetWidth;

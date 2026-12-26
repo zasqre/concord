@@ -15,7 +15,7 @@
 }
 .sel-bouton:disabled { opacity: 0.55; cursor: not-allowed; }
 .sel-texte { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sel-texte.vide { color: var(--texte-faible); }
+.sel-texte.sel-vide { color: var(--texte-faible); }
 .sel-bouton .ico { width: 18px; height: 18px; flex: none; color: var(--texte-doux); transition: transform 0.15s; }
 .sel-bouton[aria-expanded="true"] .ico { transform: rotate(180deg); }
 .sel-bouton[aria-expanded="true"] { border-color: var(--texte); box-shadow: 0 0 0 3px var(--focus); }

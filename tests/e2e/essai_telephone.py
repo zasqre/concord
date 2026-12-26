@@ -181,7 +181,14 @@ with Monde(["alice", "bob"]) as m:
     print("— Appel vocal")
     pa.click("#liste-salons .salon.vocal"); pa.wait_for_selector("#barre-vocale:not([hidden])", timeout=8000)
     b.verifier(panneau(pa) == "conversation", "rejoindre un vocal affiche l'écran d'appel")
-    b.verifier(not pa.is_visible("#appel-ecran"), "pas de bouton « partager l'écran » sur iPhone")
+    b.verifier(pa.is_visible("#appel-ecran"), "le bouton « partager l'écran » reste visible sur téléphone")
+    # Sur un vrai iPhone il n'y a pas de getDisplayMedia : on le retire ici pour voir ce que la personne verrait.
+    pa.evaluate("delete navigator.mediaDevices.getDisplayMedia; Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {value: undefined, configurable: true})")
+    pa.click("#appel-micro"); pa.click("#appel-micro")  # force un rafraîchissement des boutons
+    pa.click("#appel-ecran")
+    pa.wait_for_selector(".toast >> text=pas possible", timeout=4000)
+    b.verifier(pa.evaluate("document.querySelector('#appel-ecran').classList.contains('indisponible')"), "le bouton est grisé et un message explique pourquoi")
+    pa.screenshot(path="/tmp/ph-appel-ecran.png")
     ctl = boite(pa, "#appel-raccrocher")
     b.verifier(ctl["b"] <= 874 - SA_BAS, "les boutons d'appel sont au-dessus de la barre d'accueil", f"bas={ctl['b']}")
     b.verifier(pa.is_visible("#appel-micro") and pa.is_visible("#appel-raccrocher"), "micro et raccrocher visibles")

@@ -1,6 +1,6 @@
 [package]
 name = "concord"
-version = "0.3.0"
+version = "0.4.0"
 description = "Concord, une messagerie de salons"
 edition = "2021"
 

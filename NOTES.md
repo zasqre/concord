@@ -1,10 +1,10 @@
-• Messages privés : « Nouvelle conversation » pour retrouver quelqu'un par son pseudo, demandes de contact à accepter
-• Invitations : on choisit la personne à inviter (plus de durées ni de nombres d'usages), un code reste possible
-• Photo de profil, bannière et couleur de profil, visibles par les autres
-• Communautés plus complètes : rôles à volonté (avec modèles), droits groupés, icône, description, bots
-• Communauté officielle d'accueil avec le rôle « Concordien » et une animation de bienvenue
-• Sons quand on appelle, quand on est appelé et quand on rejoint un salon vocal (réglables)
-• 13 thèmes, couleur d'accent libre, taille du texte, heure sur 12 heures
-• Listes déroulantes aux couleurs de Concord, limite de taille des fichiers affichée près du trombone
-• Version iPhone : liste et conversation séparées, fenêtres qui montent du bas, barre d'actions au toucher, balayage pour revenir, marges de l'encoche, clavier géré (`bash iphone.sh`, guide dans `docs/IPHONE.md`)
-• Les filtres de la recherche (« Tous… ») ne se superposent plus aux étiquettes
+• Messages privés : fichiers, images et messages vocaux chiffrés de bout en bout (le serveur ne voit que du charabia)
+• Messages vocaux (micro à côté du trombone) dans les messages privés et dans les salons, avec lecteur
+• Supprimer un de ses messages privés, des deux côtés ; rechercher dans ses messages privés (sur l'appareil)
+• Appeler quelqu'un de hors ligne : un appel manqué lui est montré à sa prochaine connexion
+• Quitter un appel ne le coupe plus pour les autres ; il se termine tout seul si personne ne le rejoint pendant 5 minutes
+• Plus d'appel « fantôme » : la présence en ligne se met à jour tout de suite à la déconnexion
+• Bouton « Paramètres » (engrenage) bien visible sur la communauté, y compris sur téléphone
+• La pastille de notification d'une communauté ne reste plus coincée après un écran verrouillé
+• Sur iPhone, le bouton « Partager mon écran » reste visible et explique pourquoi iOS ne le permet pas encore
+• Petits défauts d'affichage corrigés (listes déroulantes vides, police des zones de texte, taille des fichiers)

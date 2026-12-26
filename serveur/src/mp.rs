@@ -61,7 +61,7 @@ fn appareil_depuis_ligne(r: &rusqlite::Row<'_>) -> rusqlite::Result<AppareilPubl
 
 /// On ne peut écrire en privé qu'à quelqu'un qu'on « connaît » (même communauté, ou contact),
 /// qui ne nous a pas bloqué (et qu'on n'a pas bloqué). Sinon : introuvable.
-fn peut_ecrire(c: &Connection, moi: &str, lui: &str) -> Res<()> {
+pub(crate) fn peut_ecrire(c: &Connection, moi: &str, lui: &str) -> Res<()> {
     if moi == lui {
         return Ok(());
     }

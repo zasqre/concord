@@ -130,6 +130,29 @@ impl Api {
         Ok((genre.unwrap_or_else(|| "application/octet-stream".into()), octets))
     }
 
+    // ── fichiers des messages privés (déjà chiffrés par l'application) ──
+    /// Dépose un fichier DÉJÀ CHIFFRÉ pour `destinataire` ; renvoie son identifiant chez le serveur.
+    pub async fn envoyer_fichier_mp(&self, destinataire: &str, chiffre: Vec<u8>) -> Res<String> {
+        let chemin = format!("/mp/fichiers?a={}", id_sur(destinataire)?);
+        let r = self
+            .requete(Method::POST, &chemin)?
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(Duration::from_secs(180))
+            .body(chiffre);
+        let (_, rep) = self.lire(r, REPONSE_MAX).await?;
+        let v: concord_protocole::ReponseFichierMp = serde_json::from_slice(&rep).map_err(|_| Erreur::Reseau("réponse du serveur inattendue".into()))?;
+        Ok(v.id)
+    }
+
+    pub async fn telecharger_fichier_mp(&self, id: &str, max: usize) -> Res<Vec<u8>> {
+        let r = self.requete(Method::GET, &format!("/mp/fichiers/{}", id_sur(id)?))?.timeout(Duration::from_secs(180));
+        Ok(self.lire(r, max).await?.1)
+    }
+
+    pub async fn supprimer_fichier_mp(&self, id: &str) -> Res<()> {
+        self.appeler(Method::DELETE, &format!("/mp/fichiers/{}", id_sur(id)?), None).await.map(|_| ())
+    }
+
     // ── images de profil et d'icône ──
     /// Chemin d'une image. `id` = la personne (lecture d'avatar/bannière) ou la communauté (icône) ;
     /// sans `id`, c'est TON avatar ou TA bannière (envoi, retrait).

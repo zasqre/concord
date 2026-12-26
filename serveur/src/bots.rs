@@ -127,7 +127,7 @@ pub async fn reinitialiser(State(e): State<E>, auth: Auth, Path((comm, bid)): Pa
         journaliser(tx, &comm, Some(&auth.id), "bot_jeton_renouvele", Some(&bid), "")?;
         Ok(jeton)
     })?;
-    e.hub.fermer_utilisateur(&bid, None, "jeton réinitialisé");
+    e.fermer_utilisateur(&bid, None, "jeton réinitialisé");
     let bot = e.db.avec(|c| lire_bot(c, &e, &bid))?;
     Ok(Json(BotAvecJeton { bot, jeton }))
 }
@@ -146,7 +146,7 @@ pub async fn supprimer(State(e): State<E>, auth: Auth, Path((comm, bid)): Path<(
     })?;
     let _ = effaces;
     crate::voix::retirer_utilisateur(&e, &bid);
-    e.hub.fermer_utilisateur(&bid, None, "bot supprimé");
+    e.fermer_utilisateur(&bid, None, "bot supprimé");
     for c in communautes {
         if let Ok(dest) = e.en_ligne_dans(&c) {
             e.diffuser(&dest, &Evenement::MembreParti { communaute_id: c, utilisateur_id: bid.clone(), raison: "bot supprimé".into() });

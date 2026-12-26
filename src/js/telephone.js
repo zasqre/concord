@@ -4,7 +4,7 @@
 
 import { $ } from "./outils.js";
 import { estIos, estTactile } from "./plateforme.js";
-import { abonner } from "./donnees.js";
+import { abonner, lireSalonAffiche } from "./donnees.js";
 
 const requete = window.matchMedia("(max-width: 700px)");
 const racine = document.documentElement;
@@ -30,6 +30,7 @@ export function montrer(panneau) {
   ecran.dataset.panneau = panneau;
   ecran.scrollLeft = 0;
   appliquer();
+  if (panneau === "conversation") lireSalonAffiche();
   if (requete.matches && panneau === "liste") document.activeElement?.blur?.(); // le clavier se range
 }
 

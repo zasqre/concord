@@ -338,7 +338,23 @@ UPDATE roles SET permissions = permissions | (1 << 19) | (1 << 20) WHERE defaut 
 "#;
 
 /// Version actuelle du schéma.
-const VERSION_SCHEMA: i64 = 3;
+/// Version 4 : fichiers des messages privés. Le serveur ne garde que des octets chiffrés PAR L'APPLICATION de
+/// l'expéditeur (la clé voyage dans le message privé chiffré de bout en bout) : il ne peut pas les lire.
+const SCHEMA_V4: &str = r#"
+CREATE TABLE mp_fichiers (
+    id        TEXT PRIMARY KEY,
+    de_id     TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    a_id      TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    taille    INTEGER NOT NULL,
+    contenu   BLOB NOT NULL,
+    cree_le   INTEGER NOT NULL
+);
+CREATE INDEX mp_fichiers_de ON mp_fichiers(de_id);
+CREATE INDEX mp_fichiers_a ON mp_fichiers(a_id);
+CREATE INDEX mp_fichiers_age ON mp_fichiers(cree_le);
+"#;
+
+const VERSION_SCHEMA: i64 = 4;
 
 impl Db {
     /// Ouvre (ou crée) la base. `chemin` = `None` pour une base en mémoire (tests).
@@ -397,6 +413,10 @@ impl Db {
         if version < 3 {
             c.execute_batch(&format!("BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"))
                 .map_err(|e| format!("mise à jour de la base (v3) : {e}"))?;
+        }
+        if version < 4 {
+            c.execute_batch(&format!("BEGIN; {SCHEMA_V4} PRAGMA user_version = 4; COMMIT;"))
+                .map_err(|e| format!("mise à jour de la base (v4) : {e}"))?;
         }
         Ok(())
     }
@@ -546,7 +566,7 @@ mod tests {
         let db = Db::ouvrir(Some(&f)).unwrap();
         db.avec(|c| {
             let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!(v, 3);
+            assert_eq!(v, VERSION_SCHEMA);
             let nouveaux = (1i64 << 19) | (1i64 << 20);
             let defaut: i64 = c.query_row("SELECT permissions FROM roles WHERE id = 'r0'", [], |r| r.get(0)).unwrap();
             let autre: i64 = c.query_row("SELECT permissions FROM roles WHERE id = 'r1'", [], |r| r.get(0)).unwrap();

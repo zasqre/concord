@@ -123,7 +123,7 @@ les droits d'un salon). Les rôles se créent à volonté, à partir de modèles
 * **`cargo audit`** : aucune vulnérabilité connue dans les quatre projets au moment de la livraison.
 * **Tests de bout en bout** (`tests/e2e/`, Python + Playwright) : un **vrai serveur compilé**, le **vrai cœur Rust**
   derrière un petit pont HTTP, et un **vrai Chrome** par personne avec micro et caméra factices.
-  Dix scénarios, dont un en format iPhone (`essai_telephone`) : démarrage, communauté, modération, messages privés, compte, appels, RGPD, notifications, social
+  Treize scénarios, dont deux en format iPhone (`essai_telephone`, `essai_telephone_admin`) : démarrage, communauté, modération, messages privés, fichiers et vocaux, compte, appels (dont appels vers quelqu'un de hors ligne), RGPD, notifications, social
   (2 et 3 personnes, son dans les deux sens vérifié sur chaque lien, caméra décodée), puis RGPD (export, code de secours, politique, règles, signalements, fichiers) et notifications. Chaque
   scénario vérifie aussi qu'aucune erreur n'apparaît dans la console et qu'aucun « null » ou
   « undefined » n'est affiché à l'écran.

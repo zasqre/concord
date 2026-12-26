@@ -390,3 +390,21 @@ html.mac .appel-entrant { top: 46px; }
 .tuile-icones { display: inline-flex; gap: 4px; align-items: center; }
 .vide-actions { margin-top: 12px; justify-content: center; flex-wrap: wrap; }
 .admin-entete { padding-right: 44px; }
+
+/* Appel direct : attente (on est seul), compte à rebours, bouton « Rejoindre l'appel » */
+.appel-attente { max-width: 420px; text-align: center; }
+.appel-attente .doux { max-width: 34ch; line-height: 1.4; }
+.appel-compte { font-variant-numeric: tabular-nums; color: var(--texte-faible); font-size: 13px; min-height: 1.2em; }
+.bouton-rejoindre { gap: 8px; white-space: nowrap; background: color-mix(in srgb, var(--succes) 18%, var(--surface, transparent)); color: var(--succes); border: 1px solid var(--succes); font-weight: 600; animation: rejoindre-pulse 2.4s ease-in-out infinite; }
+.bouton-rejoindre:hover { background: color-mix(in srgb, var(--succes) 30%, var(--surface, transparent)); }
+@keyframes rejoindre-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--succes, #3f8f5a) 45%, transparent); } 55% { box-shadow: 0 0 0 9px transparent; } }
+.mp-appel-ouvert { display: inline-flex; margin-left: auto; color: var(--succes, #3f8f5a); }
+.mp-appel-ouvert .ico { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: reduce) { .bouton-rejoindre { animation: none; } }
+
+/* Ligne « nom de la communauté + paramètres » */
+.comm-ligne { display: flex; align-items: center; gap: 6px; margin: 0 16px 10px 0; min-width: 0; }
+.comm-ligne .comm-entete { flex: 1; min-width: 0; width: auto; margin: 0; }
+.comm-parametres { position: relative; flex: none; }
+.comm-parametres[hidden] { display: none; }
+.comm-parametres-point { position: absolute; top: 4px; right: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); border: 2px solid var(--fond-2); }

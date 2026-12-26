@@ -149,6 +149,40 @@ struct ArgsMpEnvoi {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ArgsMpFichier {
+    a: String,
+    #[serde(default)]
+    texte: String,
+    nom: String,
+    genre: String,
+    /// Contenu du fichier en base64.
+    donnees: String,
+    /// Durée d'un message vocal, en millisecondes.
+    #[serde(default)]
+    duree_ms: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArgsMpMessage {
+    avec: String,
+    message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArgsMpChercher {
+    requete: String,
+    #[serde(default)]
+    avec: Option<String>,
+    #[serde(default)]
+    depuis: Option<i64>,
+    #[serde(default)]
+    limite: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ArgsAvec {
     avec: String,
     #[serde(default)]
@@ -423,10 +457,46 @@ impl Appli {
                 let (m, avert) = c.envoyer_mp(&a.a, &a.texte).await?;
                 Ok(json!({"message": m, "avertissements": avert}))
             }
+            "mp_envoyer_fichier" => {
+                let a: ArgsMpFichier = args(a)?;
+                let (c, _) = self.client().await?;
+                let octets = base64::engine::general_purpose::STANDARD
+                    .decode(a.donnees.as_bytes())
+                    .map_err(|_| Erreur::Invalide("Fichier illisible.".into()))?;
+                let f = crate::client::FichierAJoindre { nom: a.nom, genre: a.genre, octets, duree_ms: a.duree_ms };
+                let (m, avert) = c.envoyer_mp_fichier(&a.a, &a.texte, f).await?;
+                Ok(json!({"message": m, "avertissements": avert}))
+            }
+            "mp_piece" => {
+                // Pour AFFICHER ou ÉCOUTER : la page reçoit le contenu déchiffré en base64, jamais la clé.
+                let a: ArgsMpMessage = args(a)?;
+                let (c, _) = self.client().await?;
+                let (genre, nom, octets) = c.lire_piece(&a.avec, &a.message).await?;
+                Ok(json!({"genre": genre, "nom": nom, "donnees": base64::engine::general_purpose::STANDARD.encode(octets)}))
+            }
+            "mp_piece_enregistrer" => {
+                let a: ArgsMpMessage = args(a)?;
+                let (c, _) = self.client().await?;
+                let dossier = self.dossier_telechargements()?.clone();
+                let (_, nom, octets) = c.lire_piece(&a.avec, &a.message).await?;
+                let chemin = crate::export::ecrire_sans_ecraser(&dossier, &nom, &octets)?;
+                Ok(json!({"chemin": chemin.display().to_string()}))
+            }
+            "mp_supprimer" => {
+                let a: ArgsMpMessage = args(a)?;
+                let (c, _) = self.client().await?;
+                c.supprimer_mp(&a.avec, &a.message).await?;
+                Ok(Value::Null)
+            }
+            "mp_chercher" => {
+                let a: ArgsMpChercher = args(a)?;
+                let (c, _) = self.client().await?;
+                Ok(serde_json::to_value(c.chercher_mp(&a.requete, a.avec.as_deref(), a.depuis.unwrap_or(0), a.limite.unwrap_or(100))?)?)
+            }
             "mp_relever" => {
                 let (c, _) = self.client().await?;
                 let r = c.relever_mp().await?;
-                Ok(json!({"nouveaux": r.nouveaux, "avertissements": r.avertissements}))
+                Ok(json!({"nouveaux": r.nouveaux, "supprimes": r.supprimes, "avertissements": r.avertissements}))
             }
             "mp_conversation" => {
                 let a: ArgsAvec = args(a)?;
@@ -534,8 +604,8 @@ async fn transmettre(em: &Emetteur, client: &Arc<Client>, evt: &EvtFlux) {
     let relever = matches!(evt, EvtFlux::Connecte | EvtFlux::Serveur(Evenement::MpNouveau { .. }));
     if relever {
         match client.relever_mp().await {
-            Ok(r) if !r.nouveaux.is_empty() || !r.avertissements.is_empty() => {
-                em("concord-mp", json!({"nouveaux": r.nouveaux, "avertissements": r.avertissements, "le": maintenant_ms()}));
+            Ok(r) if !r.nouveaux.is_empty() || !r.supprimes.is_empty() || !r.avertissements.is_empty() => {
+                em("concord-mp", json!({"nouveaux": r.nouveaux, "supprimes": r.supprimes, "avertissements": r.avertissements, "le": maintenant_ms()}));
             }
             Ok(_) => {}
             Err(e) => em("concord-mp", json!({"erreur": e.to_string()})),

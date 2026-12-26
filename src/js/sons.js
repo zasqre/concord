@@ -17,8 +17,39 @@ let ctx = null;
 
 function contexte() {
   ctx ??= new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  if (ctx.state !== "running") ctx.resume().catch(() => {});
   return ctx;
+}
+
+/** iPhone : par défaut le son « de page » se coupe avec l'interrupteur de sonnerie, et l'audio ne démarre qu'après un
+ *  vrai geste (toucher). On demande donc au système de traiter Concord comme une lecture (« playback »), et un appel
+ *  comme une conversation (« play-and-record »). Sans effet (et sans erreur) là où ce n'est pas géré. */
+export function modeAudioSysteme(mode) {
+  try { if (navigator.audioSession) navigator.audioSession.type = mode; } catch { /* non géré */ }
+}
+
+/** Réveille le son dès le premier toucher/clic : sans ça, sur iPhone, la sonnerie d'un appel qui arrive par le réseau
+ *  reste muette (le navigateur refuse de jouer du son qu'aucun geste n'a autorisé). Les écouteurs restent tant que
+ *  le contexte audio n'est pas vraiment « running », et reviennent si le système le coupe (appel téléphonique, veille). */
+export function debloquerAudio() {
+  modeAudioSysteme("playback");
+  const gestes = ["pointerdown", "touchend", "click", "keydown"];
+  const essayer = () => {
+    try {
+      const c = contexte();
+      // Un silence d'un échantillon : c'est lui qui, joué pendant le geste, lève l'interdiction.
+      const b = c.createBuffer(1, 1, 22050), src = c.createBufferSource();
+      src.buffer = b; src.connect(c.destination); src.start(0);
+      c.resume().catch(() => {});
+      if (c.state === "running") gestes.forEach((g) => window.removeEventListener(g, essayer, true));
+    } catch { /* pas d'audio ici */ }
+  };
+  const armer = () => gestes.forEach((g) => window.addEventListener(g, essayer, true));
+  armer();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !ctx) return;
+    if (ctx.state !== "running") { ctx.resume().catch(() => {}); armer(); }
+  });
 }
 
 /** Le contexte audio partagé (l'appel s'en sert aussi pour mesurer le niveau du micro). */

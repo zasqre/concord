@@ -339,7 +339,7 @@ async fn appels_directs() {
     wc.envoyer(CommandeWs::AppelInviter { a: a.id.clone() }).await;
     wc.attendre(|e| est_erreur(e, "appel_inviter")).await;
     assert!(wa.rien_pendant(300, |e| matches!(e, Evenement::AppelEntrant { .. })).await, "Alice a été dérangée par une inconnue");
-    // On ne s'appelle pas soi-même ; on n'appelle pas quelqu'un de hors-ligne.
+    // On ne s'appelle pas soi-même.
     wa.envoyer(CommandeWs::AppelInviter { a: a.id.clone() }).await;
     wa.attendre(|e| est_erreur(e, "appel_inviter")).await;
     // Alice appelle Bobby : il sonne.
@@ -371,11 +371,20 @@ async fn appels_directs() {
     wd.envoyer(CommandeWs::Signal { a: a.id.clone(), donnees: json!({"sdp": "espion"}) }).await;
     wd.attendre(|e| est_erreur(e, "signal")).await;
     assert!(wa.rien_pendant(300, |e| matches!(e, Evenement::Signal { de, .. } if *de == d.id)).await);
-    // Alice raccroche : tout s'arrête et la signalisation ne passe plus.
+    // Alice quitte l'appel : il CONTINUE pour Bobby, mais plus rien ne passe depuis Alice.
     wa.envoyer(CommandeWs::AppelTerminer { appel_id: appel_id.clone() }).await;
-    wb.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Termine, .. })).await;
+    let Evenement::AppelEtat { etat, presents, expire_le, .. } =
+        wb.attendre(|e| matches!(e, Evenement::AppelEtat { presents, .. } if presents.len() == 1)).await else { unreachable!() };
+    assert_eq!(etat, EtatAppel::EnCours);
+    assert_eq!(presents, vec![b.id.clone()]);
+    assert!(expire_le.is_some(), "Bobby seul : l'appel doit annoncer quand il se fermera");
     wa.envoyer(CommandeWs::Signal { a: b.id.clone(), donnees: json!({"sdp": "apres"}) }).await;
     wa.attendre(|e| est_erreur(e, "signal")).await;
+    // Bobby part aussi : plus personne, l'appel est fini pour tout le monde.
+    wb.envoyer(CommandeWs::AppelTerminer { appel_id: appel_id.clone() }).await;
+    wa.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Termine, .. })).await;
+    wb.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Termine, .. })).await;
+    assert!(s.e.voix.verrou().appels.is_empty());
 
     // Refus.
     wd.envoyer(CommandeWs::AppelInviter { a: b.id.clone() }).await;
@@ -383,10 +392,10 @@ async fn appels_directs() {
     wb.envoyer(CommandeWs::AppelRepondre { appel_id: id2, accepter: false }).await;
     wd.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Refuse, .. })).await;
 
-    // Appel sans réponse : « manqué » au bout du délai.
+    // Appel sans réponse : « manqué » au bout de 5 minutes.
     wa.envoyer(CommandeWs::AppelInviter { a: b.id.clone() }).await;
     wb.attendre(|e| matches!(e, Evenement::AppelEntrant { .. })).await;
-    { let mut v = s.e.voix.verrou(); for ap in v.appels.values_mut() { ap.cree_le = 0; } }
+    { let mut v = s.e.voix.verrou(); for ap in v.appels.values_mut() { ap.seul_depuis = Some(0); } }
     concord_serveur::voix::nettoyer_appels_expires(&s.e);
     wa.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Manque, .. })).await;
     wb.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Manque, .. })).await;
@@ -407,9 +416,104 @@ async fn appels_directs() {
     wb.envoyer(CommandeWs::AppelRepondre { appel_id: id4, accepter: true }).await;
     wd.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::EnCours, .. })).await;
     drop(wb);
+    // Bobby a disparu : l'appel reste ouvert pour Denis (qui peut attendre qu'il revienne)…
+    let Evenement::AppelEtat { presents, .. } =
+        wd.attendre(|e| matches!(e, Evenement::AppelEtat { presents, .. } if presents.len() == 1)).await else { unreachable!() };
+    assert_eq!(presents, vec![d.id.clone()]);
+    // …mais seulement 5 minutes.
+    { let mut v = s.e.voix.verrou(); for ap in v.appels.values_mut() { ap.seul_depuis = Some(0); } }
+    concord_serveur::voix::nettoyer_appels_expires(&s.e);
     wd.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Termine, .. })).await;
     assert!(s.e.voix.verrou().appels.is_empty(), "un appel fantôme est resté en mémoire");
     assert!(s.e.voix.verrou().appel_de.is_empty());
+}
+
+#[tokio::test]
+async fn appels_hors_ligne_quitter_rejoindre() {
+    let s = demarrer().await;
+    let a = s.inscrire("alice").await;
+    let b = s.inscrire("bobby").await;
+    let (comm, _) = s.communaute(&a, "Maison").await;
+    s.faire_rejoindre(&a, &comm, &b).await;
+    let mut wa = Ws::ouvrir(&s, &a).await;
+
+    // Bobby n'est pas connecté : on peut quand même l'appeler, l'appel reste ouvert.
+    wa.envoyer(CommandeWs::AppelInviter { a: b.id.clone() }).await;
+    wa.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Sonne, .. })).await;
+    // Il ouvre l'application : on lui donne la liste de ses appels, et celui-ci sonne.
+    let mut wb = Ws::ouvrir(&s, &b).await;
+    let Some(Evenement::AppelsActifs { appels }) = wb.actifs.clone() else { unreachable!() };
+    assert_eq!(appels.len(), 1);
+    assert!(appels[0].entrant);
+    assert_eq!(appels[0].avec, a.id);
+    assert_eq!(appels[0].avec_pseudo.as_deref(), Some("alice"));
+    let appel_id = appels[0].appel_id.clone();
+    wb.envoyer(CommandeWs::AppelRepondre { appel_id: appel_id.clone(), accepter: true }).await;
+    wa.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::EnCours, presents, expire_le: None, .. } if presents.len() == 2)).await;
+
+    // La liste à la demande dit à chaque connexion si elle est, elle, dans l'appel.
+    wb.envoyer(CommandeWs::AppelsSync).await;
+    let Evenement::AppelsActifs { appels } = wb.attendre(|e| matches!(e, Evenement::AppelsActifs { .. })).await else { unreachable!() };
+    assert!(appels[0].ici && !appels[0].entrant);
+    assert_eq!(appels[0].presents.len(), 2);
+
+    // Alice part et revient : l'appel n'a jamais été coupé.
+    wa.envoyer(CommandeWs::AppelTerminer { appel_id: appel_id.clone() }).await;
+    wb.attendre(|e| matches!(e, Evenement::AppelEtat { presents, expire_le: Some(_), .. } if presents.len() == 1)).await;
+    wa.envoyer(CommandeWs::AppelRejoindre { appel_id: appel_id.clone() }).await;
+    wb.attendre(|e| matches!(e, Evenement::AppelEtat { presents, expire_le: None, .. } if presents.len() == 2)).await;
+    // La signalisation repasse.
+    wa.envoyer(CommandeWs::Signal { a: b.id.clone(), donnees: json!({"sdp": "retour"}) }).await;
+    wb.attendre(|e| matches!(e, Evenement::Signal { donnees, .. } if donnees["sdp"] == "retour")).await;
+
+    // Une fenêtre qui se reconnecte reçoit la liste de ses appels : Alice y est encore (elle n'y est plus « présente »
+    // sur l'ancienne connexion, mais l'appel existe).
+    drop(wa);
+    wb.attendre(|e| matches!(e, Evenement::AppelEtat { presents, .. } if presents.len() == 1)).await;
+    let mut wa2 = Ws::ouvrir(&s, &a).await;
+    let Some(Evenement::AppelsActifs { appels }) = wa2.actifs.clone() else { unreachable!() };
+    assert_eq!(appels.len(), 1);
+    assert!(!appels[0].entrant, "Alice appelait : elle n'a pas à faire sonner son propre appel");
+    wa2.envoyer(CommandeWs::AppelRejoindre { appel_id: appel_id.clone() }).await;
+    wb.attendre(|e| matches!(e, Evenement::AppelEtat { presents, .. } if presents.len() == 2)).await;
+    // Un inconnu ne peut pas entrer dans cet appel.
+    let c = s.inscrire("carol").await;
+    let mut wc = Ws::ouvrir(&s, &c).await;
+    wc.envoyer(CommandeWs::AppelRejoindre { appel_id: appel_id.clone() }).await;
+    wc.attendre(|e| est_erreur(e, "appel_rejoindre")).await;
+
+    // Les deux partent : fini, et plus rien d'ouvert.
+    wa2.envoyer(CommandeWs::AppelTerminer { appel_id: appel_id.clone() }).await;
+    wb.envoyer(CommandeWs::AppelTerminer { appel_id: appel_id.clone() }).await;
+    wb.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Termine, .. })).await;
+    assert!(s.e.voix.verrou().appels.is_empty());
+    assert!(s.e.voix.verrou().appel_de.is_empty());
+}
+
+#[tokio::test]
+async fn appel_manque_hors_ligne_est_annonce_a_la_connexion() {
+    let s = demarrer().await;
+    let a = s.inscrire("alice").await;
+    let b = s.inscrire("bobby").await;
+    let (comm, _) = s.communaute(&a, "Maison").await;
+    s.faire_rejoindre(&a, &comm, &b).await;
+    let mut wa = Ws::ouvrir(&s, &a).await;
+    // Alice appelle Bobby (hors ligne) puis raccroche avant qu'il revienne : l'appel est annulé.
+    wa.envoyer(CommandeWs::AppelInviter { a: b.id.clone() }).await;
+    let Evenement::AppelEtat { appel_id, .. } = wa.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Sonne, .. })).await else { unreachable!() };
+    wa.envoyer(CommandeWs::AppelTerminer { appel_id }).await;
+    wa.attendre(|e| matches!(e, Evenement::AppelEtat { etat: EtatAppel::Manque, .. })).await;
+    assert!(s.e.voix.verrou().appels.is_empty());
+    // Bobby revient : plus aucun appel ouvert (rien ne sonne dans le vide), mais il apprend qu'Alice a essayé.
+    let mut wb = Ws::ouvrir(&s, &b).await;
+    let Some(Evenement::AppelsActifs { appels }) = wb.actifs.clone() else { unreachable!() };
+    assert!(appels.is_empty());
+    let Evenement::AppelManque { de, de_pseudo, .. } = wb.attendre(|e| matches!(e, Evenement::AppelManque { .. })).await else { unreachable!() };
+    assert_eq!((de.as_str(), de_pseudo.as_str()), (a.id.as_str(), "alice"));
+    // Une seule fois.
+    drop(wb);
+    let mut wb = Ws::ouvrir(&s, &b).await;
+    assert!(wb.rien_pendant(300, |e| matches!(e, Evenement::AppelManque { .. })).await);
 }
 
 // ───────────── Serveurs STUN / TURN pour les appels ─────────────

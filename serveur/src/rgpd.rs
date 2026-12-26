@@ -425,6 +425,7 @@ pub fn donnees_de(e: &E, uid: &str) -> Res<Value> {
         )?;
         let mp_a_livrer = compter(c, "SELECT COUNT(*) FROM mp_boite WHERE a_utilisateur = ?1", [uid])?;
         let mp_envoyes_non_livres = compter(c, "SELECT COUNT(*) FROM mp_boite WHERE de_utilisateur = ?1", [uid])?;
+        let mp_fichiers_conserves = compter(c, "SELECT COUNT(*) FROM mp_fichiers WHERE de_id = ?1 OR a_id = ?1", [uid])?;
 
         Ok(json!({
             "format": 1,
@@ -455,8 +456,10 @@ pub fn donnees_de(e: &E, uid: &str) -> Res<Value> {
                 "pour_toi": mp_a_livrer,
                 "de_ta_part": mp_envoyes_non_livres,
             },
+            "fichiers_prives_chiffres_chez_le_serveur": mp_fichiers_conserves,
             "notes": [
                 "Les messages privés sont chiffrés de bout en bout : le serveur ne peut pas les lire. Ceux qui sont gardés sur ton appareil sont exportés par l'application.",
+                "Les fichiers et messages vocaux des messages privés sont chiffrés par ton application avant l'envoi : le serveur n'en garde que des octets illisibles, pour la durée de conservation des messages privés.",
                 "Les mots de passe et le code de secours ne sont pas exportables : le serveur n'en garde qu'une empreinte à sens unique.",
             ],
         }))
@@ -618,6 +621,7 @@ pub struct Purge {
     pub signalements: usize,
     pub fichiers_orphelins: usize,
     pub messages_prives: usize,
+    pub fichiers_prives: usize,
     pub demandes_et_invitations: usize,
 }
 
@@ -645,6 +649,10 @@ pub fn purger(e: &E) -> Res<Purge> {
             )?,
             messages_prives: c.execute(
                 "DELETE FROM mp_boite WHERE cree_le <= ?1",
+                [maintenant - e.cfg.conservation_mp_jours * JOUR_MS],
+            )?,
+            fichiers_prives: c.execute(
+                "DELETE FROM mp_fichiers WHERE cree_le <= ?1",
                 [maintenant - e.cfg.conservation_mp_jours * JOUR_MS],
             )?,
             // Une demande de contact ou une invitation sans réponse ne reste pas éternellement dans la base.

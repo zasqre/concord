@@ -281,7 +281,7 @@ pub async fn deconnexion(State(e): State<E>, auth: Auth) -> Res<StatusCode> {
         c.execute("DELETE FROM sessions WHERE jeton_hash = ?1", [&auth.jeton_hash])?;
         Ok(())
     })?;
-    e.hub.fermer_session(&auth.jeton_hash, "session terminée");
+    e.fermer_session(&auth.jeton_hash, "session terminée");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -290,7 +290,7 @@ pub async fn deconnexion_tout(State(e): State<E>, auth: Auth) -> Res<StatusCode>
         c.execute("DELETE FROM sessions WHERE utilisateur_id = ?1", [&auth.id])?;
         Ok(())
     })?;
-    e.hub.fermer_utilisateur(&auth.id, None, "toutes les sessions ont été fermées");
+    e.fermer_utilisateur(&auth.id, None, "toutes les sessions ont été fermées");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -328,7 +328,7 @@ pub async fn changer_mot_de_passe(
         )?;
         Ok(())
     })?;
-    e.hub.fermer_utilisateur(&auth.id, Some(&auth.jeton_hash), "mot de passe changé");
+    e.fermer_utilisateur(&auth.id, Some(&auth.jeton_hash), "mot de passe changé");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -452,7 +452,7 @@ pub async fn supprimer_compte(
     // Trace SANS donnée personnelle (une empreinte irréversible) : sert à refaire cette suppression si on restaure une vieille sauvegarde.
     crate::rgpd::noter_suppression(&e.cfg.dossier, &auth.id, req.supprimer_messages);
     crate::voix::retirer_utilisateur(&e, &auth.id);
-    e.hub.fermer_utilisateur(&auth.id, None, "compte supprimé");
+    e.fermer_utilisateur(&auth.id, None, "compte supprimé");
     // Les pages du journal SQLite qui contenaient encore ses données sont réécrites tout de suite.
     crate::rgpd::purger_journal_wal(&e);
     // Les messages effacés disparaissent aussi des écrans ouverts (les destinataires sont calculés une fois par salon).

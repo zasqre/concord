@@ -53,7 +53,7 @@ Pour tester les calculs Rust sans ouvrir de fenêtre : `cd src-tauri && cargo te
 | Lancer ton serveur sur ce Mac | `./serveur.sh` (ou `npm run serveur`) |
 | Le partager avec un ami ou ton iPhone | `./partager.sh` (ou `npm run partager`) |
 | Installer sur ton iPhone | `bash iphone.sh` (ou `npm run iphone`) |
-| Publier une mise à jour | `./publier.sh 0.3.0` (ou `npm run publier -- 0.3.0`) |
+| Publier une mise à jour | `./publier.sh 0.4.0` (ou `npm run publier -- 0.4.0`) |
 | Lancer tous les tests | `npm run tester` |
 
 ## 2. Où est quoi

@@ -139,10 +139,16 @@
 
         <!-- Vue « communauté » -->
         <div class="panneau-barre" id="panneau-communaute">
-          <button type="button" class="comm-entete" id="comm-entete" aria-haspopup="menu" aria-expanded="false">
-            <span class="comm-nom" id="comm-nom"></span>
-            <span class="ico" data-icone="chevron"></span>
-          </button>
+          <div class="comm-ligne">
+            <button type="button" class="comm-entete" id="comm-entete" aria-haspopup="menu" aria-expanded="false">
+              <span class="comm-nom" id="comm-nom"></span>
+              <span class="ico" data-icone="chevron"></span>
+            </button>
+            <button type="button" class="bouton-rond comm-parametres" id="comm-parametres" aria-label="Paramètres de la communauté" title="Paramètres de la communauté" hidden>
+              <span class="ico" data-icone="engrenage"></span>
+              <span class="comm-parametres-point" id="comm-parametres-point" hidden></span>
+            </button>
+          </div>
           <div class="menu-flottant" id="comm-menu" role="menu" hidden></div>
 
           <div class="titre-section">
@@ -225,6 +231,9 @@
             <button type="button" class="bouton-rond" id="bouton-securite" aria-label="Code de sécurité" title="Vérifier le chiffrement" hidden>
               <span class="ico" data-icone="cadenas"></span>
             </button>
+            <button type="button" class="bouton petit bouton-rejoindre" id="bouton-rejoindre-appel" hidden>
+              <span class="ico" data-icone="telephone"></span><span id="rejoindre-texte">Rejoindre l'appel</span>
+            </button>
             <button type="button" class="bouton-rond" id="bouton-appel-mp" aria-label="Appeler" title="Appeler" hidden>
               <span class="ico" data-icone="telephone"></span>
             </button>
@@ -265,6 +274,20 @@
           </button>
           <input id="fichier-a-joindre" type="file" multiple hidden>
           <input id="texte-message" type="text" placeholder="Écrire un message…" spellcheck="true" maxlength="4000">
+          <button type="button" id="bouton-vocal" class="joindre vocal" aria-label="Enregistrer un message vocal" title="Enregistrer un message vocal">
+            <span class="ico" data-icone="micro"></span>
+          </button>
+          <div id="vocal-barre" class="vocal-barre" role="group" aria-label="Enregistrement en cours" hidden>
+            <button type="button" id="vocal-annuler" class="bouton-rond" aria-label="Annuler l'enregistrement" title="Annuler">
+              <span class="ico" data-icone="corbeille"></span>
+            </button>
+            <span class="vocal-point" aria-hidden="true"></span>
+            <span id="vocal-temps" class="vocal-temps" role="timer" aria-live="off">0:00</span>
+            <span class="vocal-texte doux">Enregistrement…</span>
+            <button type="button" id="vocal-envoyer" class="envoyer" aria-label="Envoyer le message vocal" title="Envoyer">
+              <span class="ico" data-icone="envoyer"></span>
+            </button>
+          </div>
           <button type="submit" id="bouton-envoyer" class="envoyer" aria-label="Envoyer" disabled>
             <span class="ico" data-icone="envoyer"></span>
           </button>

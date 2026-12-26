@@ -476,7 +476,7 @@ async fn enveloppes_truquees_refusees() {
     let mallory = m.inscrire("mallory", &pm).await;
     m.rapprocher(&alice, &[&bob, &carol, &mallory]).await;
     let (ida, idb, idc, idm) = (alice.moi().await.id, bob.moi().await.id, carol.moi().await.id, mallory.moi().await.id);
-    let env = |de: &str, a: &str, id: &str| Enveloppe { v: 1, id: id.into(), de: de.into(), a: a.into(), texte: "contenu".into(), t: 1 };
+    let env = |de: &str, a: &str, id: &str| Enveloppe { v: 1, id: id.into(), de: de.into(), a: a.into(), texte: "contenu".into(), t: 1, piece: None, sup: None };
 
     // Mallory écrit à Bob en se faisant passer pour Alice.
     mallory.envoyer_enveloppe_truquee(&idb, &env(&ida, &idb, "usurpe-00000001")).await.unwrap();
@@ -536,4 +536,184 @@ async fn retirer_un_appareil_perdu() {
     assert_eq!(textes, ["avant", "après"]);
     // Et le code de sécurité ne compte plus que l'appareil restant.
     assert_eq!(alice.code_securite(&idb).await.unwrap().nb_appareils_lui, 1);
+}
+
+// ───────────────────────────── Fichiers, messages vocaux, suppression, recherche ─────────────────────────────
+
+use concord_coeur::client::FichierAJoindre;
+
+fn fichier(nom: &str, genre: &str, octets: Vec<u8>) -> FichierAJoindre {
+    FichierAJoindre { nom: nom.into(), genre: genre.into(), octets, duree_ms: None }
+}
+
+fn nb_fichiers(m: &Monde) -> i64 {
+    m.e.db.avec(|c| Ok(c.query_row("SELECT COUNT(*) FROM mp_fichiers", [], |r| r.get::<_, i64>(0))?)).unwrap()
+}
+
+/// Une image PNG minimale (1×1) : les premiers octets sont ceux d'un vrai PNG.
+fn png() -> Vec<u8> {
+    let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+    v.extend((0..400u32).map(|i| (i * 7 % 256) as u8));
+    v
+}
+
+#[tokio::test]
+async fn un_fichier_voyage_chiffre_et_se_relit() {
+    let m = demarrer().await;
+    let (pa, pb) = (Poste::nouveau(), Poste::nouveau());
+    let alice = m.inscrire("alice", &pa).await;
+    let bob = m.inscrire("bobby", &pb).await;
+    m.rapprocher(&alice, &[&bob]).await;
+    let (ida, idb) = (alice.moi().await.id, bob.moi().await.id);
+    let secret = png();
+
+    let (env, avert) = alice
+        .envoyer_mp_fichier(&idb, "regarde ça", fichier("photo secrète.png", "image/png", secret.clone()))
+        .await
+        .unwrap();
+    assert!(avert.is_empty(), "{avert:?}");
+    let p = env.piece.clone().expect("le message porte le fichier");
+    assert_eq!((p.nom.as_str(), p.genre.as_str(), p.taille), ("photo secrète.png", "image/png", secret.len() as u64));
+    // La page ne voit jamais la clé : elle n'est pas dans ce qui lui est envoyé.
+    let json = serde_json::to_string(&env).unwrap();
+    assert!(!json.contains("\"cle\"") && !json.contains("nonce"), "la clé ne doit pas aller vers la page : {json}");
+
+    // Chez le serveur : des octets illisibles (ni le contenu, ni le nom, ni le type).
+    let base = m.toute_la_base();
+    assert!(!base.iter().any(|d| d.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n")), "le serveur voit une image en clair !");
+    assert!(!contient_le_secret(&base, "photo secrète"), "le serveur voit le nom du fichier !");
+
+    // Bob reçoit le message, puis relit le fichier : identique, avec un type sûr.
+    let r = bob.relever_mp().await.unwrap();
+    assert!(r.avertissements.is_empty(), "{:?}", r.avertissements);
+    assert_eq!(r.nouveaux.len(), 1);
+    assert_eq!(r.nouveaux[0].texte, "regarde ça");
+    assert_eq!(r.nouveaux[0].piece.as_ref().unwrap().nom, "photo secrète.png");
+    let (genre, nom, octets) = bob.lire_piece(&ida, &env.id).await.unwrap();
+    assert_eq!((genre.as_str(), nom.as_str()), ("image/png", "photo secrète.png"));
+    assert_eq!(octets, secret);
+    // Alice (l'expéditrice) le relit aussi, sans rien retélécharger.
+    assert_eq!(alice.lire_piece(&idb, &env.id).await.unwrap().2, secret);
+
+    // Un fichier sans texte est permis ; un message sans texte ni fichier ne l'est pas.
+    let (vocal, _) = alice
+        .envoyer_mp_fichier(&idb, "", FichierAJoindre { nom: "vocal.m4a".into(), genre: "audio/mp4; codecs=mp4a.40.2".into(), octets: vec![5; 3000], duree_ms: Some(4200) })
+        .await
+        .unwrap();
+    assert_eq!(vocal.piece.as_ref().unwrap().genre, "audio/mp4");
+    assert_eq!(vocal.piece.as_ref().unwrap().duree_ms, Some(4200));
+    assert!(alice.envoyer_mp(&idb, "   ").await.is_err());
+    assert!(alice.envoyer_mp_fichier(&idb, "", fichier("vide.txt", "text/plain", vec![])).await.is_err());
+    let r = bob.relever_mp().await.unwrap();
+    assert_eq!(r.nouveaux.len(), 1);
+    assert_eq!(bob.lire_piece(&ida, &vocal.id).await.unwrap().2, vec![5; 3000]);
+}
+
+#[tokio::test]
+async fn un_faux_type_d_image_n_est_pas_cru() {
+    let m = demarrer().await;
+    let (pa, pb) = (Poste::nouveau(), Poste::nouveau());
+    let alice = m.inscrire("alice", &pa).await;
+    let bob = m.inscrire("bobby", &pb).await;
+    m.rapprocher(&alice, &[&bob]).await;
+    let (ida, idb) = (alice.moi().await.id, bob.moi().await.id);
+    // Un « PNG » qui est en réalité une page web : Bob la reçoit comme un fichier quelconque à enregistrer.
+    let (env, _) = alice.envoyer_mp_fichier(&idb, "", fichier("../../etc/image.png", "image/png", b"<html><script>alert(1)</script></html>".to_vec())).await.unwrap();
+    assert_eq!(env.piece.as_ref().unwrap().nom, "image.png", "le chemin est retiré du nom");
+    bob.relever_mp().await.unwrap();
+    let (genre, _, _) = bob.lire_piece(&ida, &env.id).await.unwrap();
+    assert_eq!(genre, "application/octet-stream");
+    // Un type exotique annoncé est ramené à « fichier quelconque ».
+    let (env2, _) = alice.envoyer_mp_fichier(&idb, "", fichier("a.svg", "image/svg+xml", b"<svg/>".to_vec())).await.unwrap();
+    assert_eq!(env2.piece.as_ref().unwrap().genre, "application/octet-stream");
+}
+
+#[tokio::test]
+async fn supprimer_un_message_des_deux_cotes() {
+    let m = demarrer().await;
+    let (pa, pb) = (Poste::nouveau(), Poste::nouveau());
+    let alice = m.inscrire("alice", &pa).await;
+    let bob = m.inscrire("bobby", &pb).await;
+    m.rapprocher(&alice, &[&bob]).await;
+    let (ida, idb) = (alice.moi().await.id, bob.moi().await.id);
+
+    let (a1, _) = alice.envoyer_mp(&idb, "oups, mauvaise personne").await.unwrap();
+    let (a2, _) = alice.envoyer_mp_fichier(&idb, "", fichier("secret.bin", "application/octet-stream", vec![9; 2000])).await.unwrap();
+    let (a3, _) = alice.envoyer_mp(&idb, "celui-là reste").await.unwrap();
+    let r = bob.relever_mp().await.unwrap();
+    assert_eq!(r.nouveaux.len(), 3);
+    assert_eq!(nb_fichiers(&m), 1, "le fichier chiffré est chez le serveur");
+
+    // Bob ne peut pas effacer le message d'Alice (ni l'inverse).
+    assert!(bob.supprimer_mp(&ida, &a1.id).await.is_err(), "on n'efface que ses propres messages");
+    assert_eq!(bob.conversation(&ida, 50).unwrap().len(), 3);
+
+    // Alice efface deux messages : ils disparaissent chez elle ET chez Bob, fichier du serveur compris.
+    alice.supprimer_mp(&idb, &a1.id).await.unwrap();
+    alice.supprimer_mp(&idb, &a2.id).await.unwrap();
+    assert_eq!(nb_fichiers(&m), 0, "le fichier est effacé du serveur");
+    let r = bob.relever_mp().await.unwrap();
+    assert!(r.nouveaux.is_empty());
+    assert_eq!(r.supprimes.len(), 2, "{:?}", r.supprimes);
+    assert!(r.supprimes.iter().all(|s| s.conversation == ida));
+    for c in [bob.conversation(&ida, 50).unwrap(), alice.conversation(&idb, 50).unwrap()] {
+        assert_eq!(c.iter().map(|x| x.texte.as_str()).collect::<Vec<_>>(), vec!["celui-là reste"]);
+    }
+    assert!(bob.lire_piece(&ida, &a2.id).await.is_err(), "le fichier d'un message effacé n'est plus lisible");
+    // Déjà effacé : on ne peut plus le supprimer.
+    assert!(alice.supprimer_mp(&idb, &a1.id).await.is_err());
+    // Le message qui restait est intact.
+    assert_eq!(a3.texte, "celui-là reste");
+    // Et le texte effacé n'est plus nulle part dans la base locale de Bob.
+    assert!(!contient_le_secret(&[std::fs::read(pb.dossier.join("concord.db")).unwrap_or_default()], "mauvaise personne"));
+}
+
+#[tokio::test]
+async fn l_effacement_qui_arrive_avant_le_message_l_ecarte() {
+    // Deux appareils d'Alice : l'ordre de livraison n'est pas garanti. Ici on simule le cas extrême côté Bob :
+    // il connaît la demande d'effacement avant le message lui-même.
+    use concord_coeur::stockage::{MessagePrive, Stockage, Suppression};
+    let st = Stockage::ouvrir(None, [3u8; 32]).unwrap();
+    st.avec(|o| {
+        assert_eq!(o.supprimer_message("alice", "m-en-retard-1", false, 10)?, Suppression::EnAttente);
+        // Le message de l'AUTRE sens (le mien) avec le même identifiant n'est pas concerné par cette demande.
+        assert!(o.ajouter_message(&MessagePrive::texte_seul("m-en-retard-1", "alice", true, "a", 1, "à moi"))?);
+        // Le message de la bonne personne est écarté.
+        assert!(!o.ajouter_message(&MessagePrive::texte_seul("m-en-retard-1", "alice", false, "a", 1, "d'alice"))?);
+        assert_eq!(o.conversation("alice", 10)?.len(), 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn chercher_dans_les_messages_prives() {
+    let m = demarrer().await;
+    let (pa, pb) = (Poste::nouveau(), Poste::nouveau());
+    let alice = m.inscrire("alice", &pa).await;
+    let bob = m.inscrire("bobby", &pb).await;
+    m.rapprocher(&alice, &[&bob]).await;
+    let (ida, idb) = (alice.moi().await.id, bob.moi().await.id);
+    alice.envoyer_mp(&idb, "On se retrouve à l'Éléphant bleu ?").await.unwrap();
+    alice.envoyer_mp(&idb, "Apporte les billets").await.unwrap();
+    alice.envoyer_mp_fichier(&idb, "", fichier("Facture Éléphant.pdf", "application/pdf", vec![1; 100])).await.unwrap();
+    bob.relever_mp().await.unwrap();
+    bob.envoyer_mp(&ida, "Ok pour l'ELEPHANT, 20h").await.unwrap();
+    alice.relever_mp().await.unwrap();
+
+    // Sans accents ni majuscules, dans les deux sens de la conversation, et dans les noms de fichiers.
+    let r = alice.chercher_mp("elephant", None, 0, 50).unwrap();
+    assert_eq!(r.len(), 3, "{:?}", r.iter().map(|x| x.texte.clone()).collect::<Vec<_>>());
+    assert!(r.windows(2).all(|w| w[0].cree_le >= w[1].cree_le), "du plus récent au plus ancien");
+    // Plusieurs mots : tous doivent y être.
+    assert_eq!(alice.chercher_mp("elephant bleu", None, 0, 50).unwrap().len(), 1);
+    assert_eq!(alice.chercher_mp("elephant bleu fusée", None, 0, 50).unwrap().len(), 0);
+    // Restreindre à une conversation, à une date, à un nombre de résultats.
+    assert_eq!(alice.chercher_mp("elephant", Some(&idb), 0, 50).unwrap().len(), 3);
+    assert_eq!(alice.chercher_mp("elephant", Some(&ida), 0, 50).unwrap().len(), 0);
+    assert_eq!(alice.chercher_mp("elephant", None, i64::MAX, 50).unwrap().len(), 0);
+    assert_eq!(alice.chercher_mp("elephant", None, 0, 1).unwrap().len(), 1);
+    assert!(alice.chercher_mp("   ", None, 0, 50).unwrap().is_empty());
+    // Rien d'une autre personne : Bob ne voit que ses propres conversations.
+    assert_eq!(bob.chercher_mp("billets", None, 0, 50).unwrap().len(), 1);
 }

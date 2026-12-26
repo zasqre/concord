@@ -277,6 +277,12 @@ pub struct ServeurIce {
     pub credential: Option<String>,
 }
 
+/// `GET /appels` : les appels directs encore ouverts qui te concernent (le client s'en sert pour vérifier ce qu'il affiche).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ReponseAppels {
+    pub appels: Vec<ResumeAppel>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ReponseIce {
     pub serveurs: Vec<ServeurIce>,
@@ -906,6 +912,12 @@ pub struct MpPourAppareil {
     pub corps: String,
 }
 
+/// Réponse à l'envoi d'un fichier de message privé (déjà chiffré par l'application).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ReponseFichierMp {
+    pub id: Id,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct EnvoyerMp {
@@ -945,6 +957,27 @@ pub struct ParticipantVoix {
     pub muet_force: bool,
 }
 
+/// Un appel ouvert, vu par l'une des deux personnes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ResumeAppel {
+    pub appel_id: Id,
+    /// L'autre personne.
+    pub avec: Id,
+    /// Son pseudo (rempli quand c'est elle qui appelle).
+    pub avec_pseudo: Option<String>,
+    pub etat: EtatAppel,
+    pub presents: Vec<Id>,
+    pub expire_le: Option<i64>,
+    pub restant_ms: Option<i64>,
+    /// Depuis combien de temps l'appel a été lancé (pour savoir s'il faut encore faire sonner).
+    pub age_ms: i64,
+    /// `true` : c'est toi qu'on appelle et tu n'as pas encore rejoint l'appel.
+    pub entrant: bool,
+    /// `true` : tu es dans cet appel avec CETTE connexion (utile pour repérer un appel resté ouvert après un plantage de l'écran).
+    #[serde(default)]
+    pub ici: bool,
+}
+
 /// Ce que le client envoie au serveur sur la connexion en direct.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "t", content = "d", rename_all = "snake_case")]
@@ -960,7 +993,13 @@ pub enum CommandeWs {
     Signal { a: Id, donnees: Value },
     AppelInviter { a: Id },
     AppelRepondre { appel_id: Id, accepter: bool },
+    /// Quitter l'appel. L'appel continue pour l'autre personne : il ne s'arrête que si plus personne n'y est,
+    /// ou si une seule personne y reste plus de 5 minutes.
     AppelTerminer { appel_id: Id },
+    /// Revenir dans un appel qu'on a quitté (ou qui a été lancé pendant qu'on était hors ligne).
+    AppelRejoindre { appel_id: Id },
+    /// Redemande la liste des appels ouverts (réponse : `AppelsActifs`, pour cette connexion seulement).
+    AppelsSync,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -996,7 +1035,25 @@ pub enum Evenement {
     VoixEtat { communaute_id: Id, salon_id: Id, participants: Vec<ParticipantVoix> },
     Signal { de: Id, donnees: Value },
     AppelEntrant { appel_id: Id, de: Id, de_pseudo: String },
-    AppelEtat { appel_id: Id, etat: EtatAppel, avec: Id },
+    /// L'état d'un appel. `presents` : qui est dans l'appel à cet instant. `expire_le` : si une seule personne y reste,
+    /// l'heure (ms) à laquelle il se fermera tout seul ; `restant_ms` : le temps qu'il lui reste, mesuré par le serveur
+    /// (c'est celui-là qu'il faut afficher : il ne dépend pas de l'horloge de l'appareil).
+    AppelEtat {
+        appel_id: Id,
+        etat: EtatAppel,
+        avec: Id,
+        #[serde(default)]
+        presents: Vec<Id>,
+        #[serde(default)]
+        expire_le: Option<i64>,
+        #[serde(default)]
+        restant_ms: Option<i64>,
+    },
+    /// Tous les appels encore ouverts qui te concernent. Envoyé à chaque (re)connexion : le client s'en sert pour
+    /// effacer ce qui n'existe plus (appel « fantôme ») et pour faire sonner ce qu'il a manqué hors ligne.
+    AppelsActifs { appels: Vec<ResumeAppel> },
+    /// Quelqu'un a essayé de t'appeler pendant que tu étais hors ligne, puis a raccroché ou n'a pas eu de réponse.
+    AppelManque { de: Id, de_pseudo: String, a_le: i64 },
     MpNouveau { id: Id, de_utilisateur: Id },
     /// Il y a des signalements à regarder dans cette communauté (envoyé à ceux qui peuvent les traiter).
     SignalementsMaj { communaute_id: Id, ouverts: u32 },

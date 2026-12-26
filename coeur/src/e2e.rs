@@ -212,9 +212,109 @@ pub fn session_depuis_octets(b: &[u8]) -> Res<Session> {
 
 // ───────────────────────────── Enveloppe (ce qui est chiffré) ─────────────────────────────
 
+/// Un fichier (ou un message vocal) joint à un message privé. Le fichier lui-même est chiffré par
+/// l'application de l'expéditeur avec `cle` + `nonce`, puis déposé chez le serveur : seuls le serveur ne
+/// peut donc pas le lire. `cle` et `nonce` voyagent DANS le message privé, chiffré de bout en bout.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PieceMp {
+    /// Identifiant du fichier chiffré chez le serveur.
+    pub id: String,
+    pub nom: String,
+    /// Type annoncé par l'expéditeur (ne sert qu'à choisir comment afficher ; jamais cru pour une image).
+    pub genre: String,
+    /// Taille du fichier en clair, en octets.
+    pub taille: u64,
+    /// Clé XChaCha20-Poly1305 (32 octets, base64).
+    pub cle: String,
+    /// Nonce (24 octets, base64).
+    pub nonce: String,
+    /// Durée d'un message vocal, en millisecondes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duree_ms: Option<u32>,
+}
+
+/// Plus gros fichier qu'on accepte de recevoir (le serveur a sa propre limite, plus basse).
+pub const PIECE_MAX_OCTETS: u64 = 64 * 1024 * 1024;
+/// Lie le chiffrement d'un fichier à cet usage : un fichier chiffré ici ne peut pas être « rejoué » ailleurs.
+pub const PIECE_AAD: &[u8] = b"concord-mp-fichier-v1";
+
+const GENRES_AFFICHABLES: [&str; 11] = [
+    "image/png", "image/jpeg", "image/gif", "image/webp", "audio/mp4", "audio/webm", "audio/ogg", "audio/mpeg", "audio/wav",
+    "audio/aac", "audio/x-m4a",
+];
+
+/// Le type retenu : l'un de ceux que l'application sait afficher, sinon « fichier quelconque » (qu'on enregistre).
+pub fn genre_retenu(brut: &str) -> &'static str {
+    let base = brut.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    GENRES_AFFICHABLES.iter().copied().find(|g| *g == base).unwrap_or("application/octet-stream")
+}
+
+/// Un nom de fichier sans chemin ni caractère de contrôle, de 100 caractères au plus.
+pub fn nom_de_piece(brut: &str) -> String {
+    let dernier = brut.rsplit(['/', '\\']).next().unwrap_or("");
+    let mut n: String = dernier
+        .chars()
+        .map(|c| if c.is_alphanumeric() || " ._-()[]'+,&@#!".contains(c) { c } else { '_' })
+        .collect();
+    n = n.trim().trim_start_matches('.').to_string();
+    if n.chars().count() > concord_protocole::limites::NOM_FICHIER_MAX {
+        let v: Vec<char> = n.chars().collect();
+        n = v[v.len() - concord_protocole::limites::NOM_FICHIER_MAX..].iter().collect();
+    }
+    if n.is_empty() {
+        "fichier".to_string()
+    } else {
+        n
+    }
+}
+
+/// Reconnaît une image d'après ses premiers octets (jamais d'après ce que l'expéditeur annonce).
+pub fn detecter_image(o: &[u8]) -> Option<&'static str> {
+    if o.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if o.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if o.starts_with(b"GIF87a") || o.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if o.len() >= 12 && &o[0..4] == b"RIFF" && &o[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+impl PieceMp {
+    pub fn verifier(&self) -> Res<()> {
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let id_ok = self.id.len() == 32 && self.id.bytes().all(|b| b.is_ascii_hexdigit());
+        let nom_ok = !self.nom.is_empty()
+            && self.nom.chars().count() <= concord_protocole::limites::NOM_FICHIER_MAX
+            && self.nom == nom_de_piece(&self.nom);
+        let cle_ok = b64.decode(&self.cle).map(|v| v.len() == 32).unwrap_or(false);
+        let nonce_ok = b64.decode(&self.nonce).map(|v| v.len() == 24).unwrap_or(false);
+        let ok = id_ok
+            && nom_ok
+            && (1..=PIECE_MAX_OCTETS).contains(&self.taille)
+            && cle_ok
+            && nonce_ok
+            && self.genre == genre_retenu(&self.genre)
+            && self.duree_ms.is_none_or(|d| d <= 3_600_000);
+        if ok {
+            Ok(())
+        } else {
+            Err(Erreur::Chiffrement("fichier de message privé invalide".into()))
+        }
+    }
+}
+
 /// Le contenu d'un message privé AVANT chiffrement. Le serveur ne le voit jamais.
 /// Il porte l'expéditeur et le destinataire pour qu'un message ne puisse pas être « recollé »
 /// dans une autre conversation.
+///
+/// Trois sortes de contenu : un texte, un texte avec un fichier (le texte peut alors être vide),
+/// ou une demande de suppression (`sup` : l'identifiant du message à effacer, que seul son auteur peut demander).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Enveloppe {
@@ -224,17 +324,30 @@ pub struct Enveloppe {
     pub a: String,
     pub texte: String,
     pub t: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<PieceMp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sup: Option<String>,
+}
+
+fn id_message_ok(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 impl Enveloppe {
     pub fn verifier(&self) -> Res<()> {
-        let id_ok = (8..=64).contains(&self.id.len()) && self.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        let ok = self.v == 1
-            && id_ok
-            && !self.texte.trim().is_empty()
-            && self.texte.chars().count() <= concord_protocole::limites::MESSAGE_MAX
+        let id_ok = id_message_ok(&self.id);
+        let texte_ok = self.texte.chars().count() <= concord_protocole::limites::MESSAGE_MAX
             && concord_protocole::texte_propre(&self.texte, true);
-        if ok {
+        let contenu_ok = match (&self.sup, &self.piece) {
+            // Une suppression ne porte ni texte ni fichier.
+            (Some(cible), None) => id_message_ok(cible) && cible != &self.id && self.texte.is_empty(),
+            (Some(_), Some(_)) => false,
+            // Un fichier : le texte est facultatif.
+            (None, Some(p)) => p.verifier().is_ok() && texte_ok,
+            (None, None) => !self.texte.trim().is_empty() && texte_ok,
+        };
+        if self.v == 1 && id_ok && contenu_ok {
             Ok(())
         } else {
             Err(Erreur::Chiffrement("message privé invalide".into()))
@@ -450,7 +563,7 @@ mod tests {
 
     #[test]
     fn enveloppe_validee() {
-        let ok = Enveloppe { v: 1, id: "abcdefgh12345678".into(), de: "a".into(), a: "b".into(), texte: "salut".into(), t: 1 };
+        let ok = Enveloppe { v: 1, id: "abcdefgh12345678".into(), de: "a".into(), a: "b".into(), texte: "salut".into(), t: 1, piece: None, sup: None };
         ok.verifier().unwrap();
         for mauvais in [
             Enveloppe { v: 2, ..ok.clone() },

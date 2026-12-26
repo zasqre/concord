@@ -4,11 +4,12 @@
 import { $, el, avatar, varsCouleur, heureDe } from "./outils.js";
 import * as D from "./donnees.js";
 import * as A from "./actions.js";
-import { phrase } from "./reseau.js";
+import { phrase, cmd } from "./reseau.js";
 import { etat, allerAuMessage, crochets, clignoterDansFil } from "./chat.js";
 import { estMac } from "./plateforme.js";
 
-const filtres = { texte: "", auteur: "", salon: "", semaine: false };
+const filtres = { texte: "", auteur: "", salon: "", semaine: false, avec: "" };
+const enMp = () => etat.vue === "mp";
 let resultats = [];
 let actif = 0;
 let dernierFocus = null;
@@ -29,6 +30,7 @@ function simplifier(texte) {
 }
 const motsDe = (texte) => simplifier(texte).s.split(/\s+/).filter(Boolean);
 const aucunFiltre = () => motsDe(filtres.texte).length === 0;
+const nomPersonne = (uid) => D.nomAffiche(uid) || etat.pseudos.get(uid) || "quelqu'un";
 
 function dateCourte(ts) {
   const d = new Date(ts);
@@ -62,14 +64,24 @@ async function lancer() {
   const moi = ++essai;
   if (aucunFiltre()) { resultats = []; erreur = ""; enCours = false; afficherResultats(); return; }
   const c = D.communauteActuelle();
-  if (!c) return;
+  if (!c && !enMp()) return;
   enCours = true;
   erreur = "";
   afficherResultats();
   try {
-    const r = await A.chercher(c.id, filtres.texte.trim(), {
-      salon: filtres.salon, auteur: filtres.auteur, depuis: filtres.semaine ? Date.now() - 7 * 86400000 : 0,
-    });
+    const depuis = filtres.semaine ? Date.now() - 7 * 86400000 : 0;
+    let r;
+    if (enMp()) {
+      // Les messages privés sont lus sur cet appareil (le serveur ne peut pas les lire) : la recherche se fait dans le cœur.
+      const trouves = await cmd("mp_chercher", { requete: filtres.texte.trim(), avec: filtres.avec || null, depuis, limite: 100 });
+      r = trouves.map((m) => ({
+        id: m.id, conversation: m.conversation, mp: true, salon_id: null, cree_le: m.cree_le,
+        auteur_id: m.de_moi ? etat.moi.id : m.conversation, auteur_pseudo: m.de_moi ? etat.moi.pseudo : nomPersonne(m.conversation),
+        texte: m.texte || (m.piece ? `${m.piece.duree_ms != null ? "Message vocal" : "Fichier"} : ${m.piece.nom}` : ""),
+      }));
+    } else {
+      r = await A.chercher(c.id, filtres.texte.trim(), { salon: filtres.salon, auteur: filtres.auteur, depuis });
+    }
     if (moi !== essai) return;
     resultats = r;
   } catch (e) {
@@ -90,8 +102,8 @@ function afficherResultats() {
   if (aucunFiltre()) {
     compte.textContent = "";
     liste.append(el("li", { classe: "recherche-vide" },
-      el("strong", { texte: D.communauteActuelle() ? `Cherche dans « ${D.communauteActuelle().nom} »` : "Rejoins d'abord une communauté" }),
-      el("span", { classe: "doux", texte: "Tape un mot ; tu peux ensuite filtrer par auteur, par salon ou par date." })));
+      el("strong", { texte: enMp() ? "Cherche dans tes messages privés" : D.communauteActuelle() ? `Cherche dans « ${D.communauteActuelle().nom} »` : "Rejoins d'abord une communauté" }),
+      el("span", { classe: "doux", texte: enMp() ? "Tape un mot : la recherche se fait sur cet appareil, dans les messages et les noms de fichiers. Personne d'autre ne voit ce que tu cherches." : "Tape un mot ; tu peux ensuite filtrer par auteur, par salon ou par date." })));
     return;
   }
   if (enCours) { compte.textContent = "Recherche…"; return; }
@@ -107,7 +119,8 @@ function afficherResultats() {
   }
   compte.textContent = `${resultats.length} message${resultats.length > 1 ? "s" : ""}`;
   resultats.forEach((r, i) => {
-    const salon = D.trouverSalon(r.salon_id);
+    const salon = r.mp ? null : D.trouverSalon(r.salon_id);
+    const lieu = r.mp ? `avec ${nomPersonne(r.conversation)}` : `#${salon?.nom ?? "?"}${r.fil_de ? " · dans un fil" : ""}`;
     liste.append(el("li", { role: "none" },
       el("button", {
         type: "button", role: "option", id: `resultat-${i}`, classe: "resultat" + (i === actif ? " actif" : ""),
@@ -117,7 +130,7 @@ function afficherResultats() {
         el("span", { classe: "resultat-corps" },
           el("span", { classe: "resultat-tete" },
             el("strong", { classe: "pseudo-couleur", vars: varsCouleur(r.auteur_pseudo), texte: D.nomAffiche(r.auteur_id, r.auteur_pseudo) }),
-            el("span", { classe: "doux", texte: `#${salon?.nom ?? "?"}${r.fil_de ? " · dans un fil" : ""}, ${dateCourte(r.cree_le)} à ${heureDe(r.cree_le)}` })),
+            el("span", { classe: "doux", texte: `${lieu}, ${dateCourte(r.cree_le)} à ${heureDe(r.cree_le)}` })),
           el("span", { classe: "resultat-texte" }, ...texteSurligne(r.texte, mots))))));
   });
   $("#recherche-texte").setAttribute("aria-activedescendant", `resultat-${actif}`);
@@ -133,6 +146,18 @@ function marquerActif(i) {
 }
 
 function remplirSelects() {
+  const mp = enMp();
+  $("#recherche-texte").placeholder = mp ? "Rechercher dans tes messages privés…" : "Rechercher dans tous les salons…";
+  $("#filtre-salon").closest(".filtre").hidden = mp;
+  $("#filtre-auteur").closest(".filtre").querySelector("span").textContent = mp ? "Avec" : "De";
+  if (mp) {
+    const choix = $("#filtre-auteur");
+    choix.replaceChildren(el("option", { value: "", texte: "Tout le monde" }), ...etat.mp.conversations.map((uid) => el("option", { value: uid, texte: nomPersonne(uid) })));
+    choix.value = etat.mp.conversations.includes(filtres.avec) ? filtres.avec : "";
+    filtres.avec = choix.value;
+    marquerFiltres();
+    return;
+  }
   const c = D.communauteActuelle();
   const choixAuteur = $("#filtre-auteur");
   const membres = [...(c?.membres?.values() ?? [])].sort((a, b) => a.utilisateur.pseudo.localeCompare(b.utilisateur.pseudo, "fr"));
@@ -149,7 +174,7 @@ function remplirSelects() {
 }
 
 function marquerFiltres() {
-  $("#filtre-auteur").closest(".filtre").classList.toggle("actif", filtres.auteur !== "");
+  $("#filtre-auteur").closest(".filtre").classList.toggle("actif", (enMp() ? filtres.avec : filtres.auteur) !== "");
   $("#filtre-salon").closest(".filtre").classList.toggle("actif", filtres.salon !== "");
   const semaine = $("#filtre-semaine");
   semaine.classList.toggle("actif", filtres.semaine);
@@ -159,8 +184,11 @@ function marquerFiltres() {
 export const rechercheOuverte = () => !$("#voile-recherche").hidden;
 
 export function ouvrirRecherche() {
-  if ($("#ecran-chat").hidden || !$("#voile").hidden || rechercheOuverte() || etat.vue !== "communaute" || !D.communauteActuelle()) return;
+  if ($("#ecran-chat").hidden || !$("#voile").hidden || rechercheOuverte()) return;
+  if (!enMp() && (etat.vue !== "communaute" || !D.communauteActuelle())) return;
   dernierFocus = document.activeElement;
+  // Dans les messages privés, on cherche d'abord dans la conversation ouverte (« Tout le monde » reste un choix).
+  if (enMp() && !rechercheOuverte()) filtres.avec = etat.mp.actuelle ?? "";
   remplirSelects();
   const voile = $("#voile-recherche");
   voile.hidden = false;
@@ -186,6 +214,7 @@ async function ouvrirResultat(i) {
   const r = resultats[i];
   if (!r) return;
   fermerRecherche(false);
+  if (r.mp) { await crochets.allerAuMessageMp(r.conversation, r.id); return; }
   if (r.fil_de) {
     await allerAuMessage(r.salon_id, r.fil_de);
     await crochets.ouvrirFil(r.fil_de);
@@ -202,7 +231,7 @@ export function initRecherche() {
   $("#voile-recherche").addEventListener("mousedown", (e) => { if (e.target.id === "voile-recherche") fermerRecherche(); });
   const relancer = () => { actif = 0; marquerFiltres(); clearTimeout(minuteur); minuteur = setTimeout(lancer, 220); };
   $("#recherche-texte").addEventListener("input", (e) => { filtres.texte = e.target.value; relancer(); if (aucunFiltre()) lancer(); });
-  $("#filtre-auteur").addEventListener("change", (e) => { filtres.auteur = e.target.value; relancer(); });
+  $("#filtre-auteur").addEventListener("change", (e) => { if (enMp()) filtres.avec = e.target.value; else filtres.auteur = e.target.value; relancer(); });
   $("#filtre-salon").addEventListener("change", (e) => { filtres.salon = e.target.value; relancer(); });
   $("#filtre-semaine").addEventListener("click", () => { filtres.semaine = !filtres.semaine; relancer(); });
   $("#recherche-texte").addEventListener("keydown", (e) => {

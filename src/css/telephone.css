@@ -215,8 +215,7 @@ html.telephone .filtre .sel-bouton { min-height: 36px; }
 html.telephone .filtre-bouton { padding: 0 14px; }
 html.telephone .recherche-champ { padding-left: 16px; }
 
-/* iPhone : le navigateur intégré ne sait pas partager l'écran (pas de getDisplayMedia) : on ne propose pas le bouton. */
-html.ios #appel-ecran { display: none; }
+/* iPhone : le bouton « Partager mon écran » reste visible (grisé) et explique pourquoi ça ne marche pas encore, au lieu de disparaître. */
 html.telephone .appel-grille { grid-template-columns: minmax(0, 1fr); padding: 8px 16px; gap: 10px; }
 html.telephone .appel-grille[data-n="4"], html.telephone .appel-grille[data-n="5"], html.telephone .appel-grille[data-n="6"],
 html.telephone .appel-grille[data-n="7"], html.telephone .appel-grille[data-n="8"], html.telephone .appel-grille[data-n="9"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -226,3 +225,23 @@ html.telephone .bouton-rond { width: 44px; height: 44px; }
 html.telephone .bouton-rond.petit { width: 40px; height: 40px; }
 html.telephone .msg-actions .bouton-rond { width: 40px; height: 40px; }
 html.telephone .picker .bouton-rond { width: 44px; height: 44px; }
+
+/* ---------- Messages vocaux et fichiers sur téléphone ---------- */
+html.telephone .saisie .joindre.vocal { margin-left: 0; }
+html.telephone .vocal-barre .bouton-rond { width: 44px; height: 44px; }
+html.telephone .lecteur { width: min(100%, 300px); }
+html.telephone .lecteur-bouton { width: 44px; height: 44px; }
+html.telephone .lecteur-barre { height: 36px; }
+html.telephone .piece-image { max-width: min(100%, 260px); }
+
+/* Communauté : nom + engrenage « Paramètres » bien visible (c'est là qu'on trouve l'administration) */
+html.telephone .comm-ligne { margin-right: 16px; }
+html.telephone .comm-ligne .comm-entete { margin: 0; padding: 11px 8px 11px 4px; }
+html.telephone .comm-parametres { width: 46px; height: 46px; border: 1px solid var(--bordure-forte); background: var(--fond); }
+html.telephone .comm-parametres .ico { width: 22px; height: 22px; }
+html.telephone .comm-parametres-point { top: 8px; right: 8px; }
+/* le halo de la communauté choisie ne doit plus être coupé par la rangée qui défile */
+html.telephone .rail-liste { padding: 8px 8px 8px 6px; }
+
+/* Partage d'écran : le bouton reste là mais discret quand le système ne sait pas le faire (iPhone) */
+.appel-bouton.indisponible, #appel-ecran.indisponible { opacity: 0.45; }

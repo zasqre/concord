@@ -109,7 +109,7 @@ l'autorisation « Réseau local » la première fois : accepte-la (*Réglages �
 | Compte Apple gratuit | L'appli **expire au bout de 7 jours** : relance l'installation (étape 4) pour 7 jours de plus. Aucune donnée n'est perdue. |
 | Compte Apple payant (99 $/an) | L'appli installée par Xcode dure un an au lieu de 7 jours, **TestFlight** permet de la donner à des amis, et l'App Store devient possible. |
 | Fichiers reçus | Rangés dans l'appli **Fichiers → Sur mon iPhone → Concord**. |
-| Partage d'écran | **Non disponible** pour **partager** le tien : iOS ne le permet pas dans une vue web (le bouton est caché). Regarder celui des autres devrait marcher, mais n'a pas été essayé. |
+| Partage d'écran | **Non disponible** pour **partager** le tien : iOS ne le permet pas dans une vue web. Le bouton reste visible, grisé, et explique pourquoi. Regarder celui des autres devrait marcher, mais n'a pas été essayé. Pour le rendre possible il faut une extension native « Broadcast » (ReplayKit) : voir IDEES.md. |
 | Notifications | Seulement quand l'appli est ouverte. Les notifications appli fermée demandent le compte payant et un service d'envoi : voir `docs/IDEES.md`. |
 | Appels, vidéo | Micro et caméra : l'iPhone demande l'autorisation à la première utilisation. |
 | iPhone en mode paysage | Au-delà de 700 px de large, l'interface reprend la disposition à deux colonnes du Mac. |

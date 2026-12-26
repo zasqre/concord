@@ -15,7 +15,7 @@ import * as D from "./donnees.js";
 import * as A from "./actions.js";
 import { cmd, phrase, reseauDisponible } from "./reseau.js";
 import { initConnexion, montrerEcranConnexion } from "./connexion.js";
-import { etat, initChat, afficherMessages, envoyer, definirCitation, crochets, majBoutonEnvoyer } from "./chat.js";
+import { etat, initChat, afficherMessages, envoyer, envoyerVocal, definirCitation, crochets, majBoutonEnvoyer } from "./chat.js";
 import * as F from "./fichiers.js";
 import { initRail, afficherRail } from "./rail.js";
 import { initSalons, afficherSalons } from "./salons.js";
@@ -31,6 +31,8 @@ import { initProfil, appliquerProfil, ouvrirProfil, profilOuvert, fermerProfil }
 import { initParametres, fermerReglages, reglagesOuverts } from "./parametres.js";
 import { initMp, chargerConversations, afficherVue } from "./mp.js";
 import { initAppel } from "./appel.js";
+import { debloquerAudio } from "./sons.js";
+import { initVocal, brancherVocal, demarrerVocal } from "./vocal.js";
 import { modaleOuverte, fermerToutesModales } from "./modale.js";
 import { prefs, chargerPrefs, enregistrerPrefs } from "./reglages.js";
 
@@ -181,9 +183,9 @@ function brancherEvenements() {
   $("#form-message").addEventListener("submit", async (e) => {
     e.preventDefault();
     const texte = champ.value;
-    const avecFichiers = etat.vue === "communaute" && F.pretes().length > 0;
+    const avecFichiers = F.pretes().length > 0;
     if ((texte.trim() === "" && !avecFichiers) || champ.disabled) return;
-    if (etat.vue === "communaute" && F.enCours()) { toast("Un fichier est encore en cours d'envoi."); return; }
+    if (F.enCours()) { toast("Un fichier est encore en préparation."); return; }
     champ.value = "";
     bouton.disabled = true;
     const ok = etat.vue === "mp" ? await crochets.envoyerMp(texte) : await envoyer(texte);
@@ -292,6 +294,14 @@ async function demarrer() {
   initMp();
   initPersonnes();
   initAppel();
+  debloquerAudio();
+  initVocal();
+  // Revenir sur l'appli (écran déverrouillé, autre fenêtre) : le salon ouvert est lu, plus de pastille coincée.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) D.lireSalonAffiche(); });
+  window.addEventListener("focus", () => D.lireSalonAffiche());
+  window.addEventListener("pageshow", () => D.lireSalonAffiche());
+  // Le micro : le message vocal part dans le salon ou dans la conversation privée ouverte.
+  brancherVocal(() => demarrerVocal((v) => (etat.vue === "mp" ? crochets.envoyerVocalMp(v) : envoyerVocal(v))));
   initConnexion({
     quandConnecte: (r) => passer(() => montrerChat(r)),
     dernierServeur: prefs.serveur,

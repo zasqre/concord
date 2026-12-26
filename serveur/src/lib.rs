@@ -15,6 +15,7 @@ pub mod lecteurs;
 pub mod limiteur;
 pub mod messages;
 pub mod mp;
+pub mod mp_fichiers;
 pub mod officielle;
 pub mod permissions;
 pub mod rgpd;
@@ -166,6 +167,8 @@ pub fn build_router(e: E) -> Router {
         .route("/bloques/{uid}", put(mp::bloquer).delete(mp::debloquer))
         // ── Appels : serveurs STUN / TURN ──
         .route("/appel/ice", get(voix::serveurs_ice))
+        .route("/appels", get(voix::lister_appels))
+        .route("/mp/fichiers/{id}", get(mp_fichiers::telecharger).delete(mp_fichiers::supprimer))
         // ── Temps réel ──
         .route("/ws", get(ws::ws_handler))
         .fallback(introuvable);
@@ -176,6 +179,10 @@ pub fn build_router(e: E) -> Router {
         .route(
             "/api/v1/salons/{salon}/fichiers",
             post(fichiers::envoyer).layer(DefaultBodyLimit::max(e.cfg.fichier_max_octets as usize + 4096)),
+        )
+        .route(
+            "/api/v1/mp/fichiers",
+            post(mp_fichiers::envoyer).layer(DefaultBodyLimit::max(e.cfg.fichier_max_octets as usize + 4096)),
         )
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(180)));
 

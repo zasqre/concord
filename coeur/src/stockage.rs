@@ -8,6 +8,7 @@
 //! * Chaque valeur est liée à son emplacement (données associées « AAD ») : copier une valeur
 //!   chiffrée d'une ligne à une autre la rend illisible.
 
+use crate::e2e::PieceMp;
 use crate::erreur::{Erreur, Res};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
@@ -187,6 +188,23 @@ pub struct ContactAppareil {
     pub vu_le: i64,
 }
 
+/// Ce que la page voit d'un fichier joint : jamais la clé qui le déchiffre (elle reste dans le cœur).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PieceVue {
+    pub id: String,
+    pub nom: String,
+    pub genre: String,
+    pub taille: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duree_ms: Option<u32>,
+}
+
+impl From<&PieceMp> for PieceVue {
+    fn from(p: &PieceMp) -> PieceVue {
+        PieceVue { id: p.id.clone(), nom: p.nom.clone(), genre: p.genre.clone(), taille: p.taille, duree_ms: p.duree_ms }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct MessagePrive {
     /// Identifiant choisi par l'expéditeur (unique par conversation).
@@ -198,6 +216,47 @@ pub struct MessagePrive {
     pub appareil: String,
     pub cree_le: i64,
     pub texte: String,
+    /// Fichier ou message vocal joint, tel que la page le voit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<PieceVue>,
+    /// Le fichier joint avec sa clé : sert au cœur, ne part JAMAIS vers la page.
+    #[serde(skip)]
+    pub secret: Option<PieceMp>,
+}
+
+impl MessagePrive {
+    pub fn texte_seul(id: &str, conversation: &str, de_moi: bool, appareil: &str, cree_le: i64, texte: &str) -> MessagePrive {
+        MessagePrive { id: id.into(), conversation: conversation.into(), de_moi, appareil: appareil.into(), cree_le, texte: texte.into(), piece: None, secret: None }
+    }
+}
+
+/// Ce qui est arrivé quand on a appliqué une demande de suppression.
+#[derive(Debug, PartialEq)]
+pub enum Suppression {
+    /// Le message était là et a été effacé (avec le fichier chez le serveur, s'il y en avait un).
+    Faite(Option<PieceMp>),
+    /// Le message n'est pas (encore) là : on s'en souvient pour l'écarter s'il arrive.
+    EnAttente,
+    /// Quelqu'un demande d'effacer un message qui n'est pas le sien : refusé.
+    Refusee,
+}
+
+/// Texte sans accents ni majuscules, pour chercher « elephant » dans « Éléphant ».
+pub fn simplifier(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            autre => autre,
+        })
+        .collect()
 }
 
 const SCHEMA: &str = "
@@ -219,6 +278,21 @@ CREATE TABLE IF NOT EXISTS mp_messages (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS mp_ordre ON mp_messages (conversation, cree_le, id);
 CREATE TABLE IF NOT EXISTS mp_vus (id TEXT PRIMARY KEY, vu_le INTEGER NOT NULL) STRICT;
+-- Le fichier joint à un message (avec sa clé), chiffré comme le reste.
+CREATE TABLE IF NOT EXISTS mp_pieces (
+    conversation TEXT NOT NULL, id TEXT NOT NULL, piece BLOB NOT NULL,
+    PRIMARY KEY (conversation, id)
+) STRICT;
+-- Le contenu déjà déchiffré d'un fichier, gardé sur cet appareil : il s'ouvre même quand le serveur l'a oublié.
+CREATE TABLE IF NOT EXISTS mp_fichiers_locaux (
+    conversation TEXT NOT NULL, id TEXT NOT NULL, donnees BLOB NOT NULL,
+    PRIMARY KEY (conversation, id)
+) STRICT;
+-- Messages effacés dont on se souvient quelque temps, pour qu'un doublon tardif ne les ressuscite pas.
+CREATE TABLE IF NOT EXISTS mp_supprimes (
+    conversation TEXT NOT NULL, id TEXT NOT NULL, de_moi INTEGER NOT NULL, le INTEGER NOT NULL,
+    PRIMARY KEY (conversation, id)
+) STRICT;
 ";
 
 pub struct Stockage {
@@ -391,20 +465,106 @@ impl Ops<'_> {
     }
 
     // — messages privés —
-    /// Renvoie `true` si le message est nouveau.
+    /// Renvoie `true` si le message est nouveau (et `false` s'il était déjà là, ou s'il a été effacé entre-temps).
     pub fn ajouter_message(&self, m: &MessagePrive) -> Res<bool> {
+        // Une demande de suppression arrivée AVANT le message : on l'écarte, mais seulement si c'est bien
+        // son auteur qui l'avait demandée.
+        let demande: Option<i64> = self
+            .c
+            .query_row("SELECT de_moi FROM mp_supprimes WHERE conversation = ?1 AND id = ?2", params![m.conversation, m.id], |r| r.get(0))
+            .optional()?;
+        if demande.is_some_and(|d| (d != 0) == m.de_moi) {
+            return Ok(false);
+        }
         let aad = format!("mp|{}|{}", m.conversation, m.id);
         let s = sceller(self.cle, &aad, m.texte.as_bytes())?;
         let n = self.c.execute(
             "INSERT OR IGNORE INTO mp_messages (conversation, id, de_moi, appareil, cree_le, corps) VALUES (?1,?2,?3,?4,?5,?6)",
             params![m.conversation, m.id, m.de_moi as i64, m.appareil, m.cree_le, s],
         )?;
+        if n == 1 {
+            if let Some(p) = &m.secret {
+                let json = serde_json::to_vec(p)?;
+                let sp = sceller(self.cle, &format!("mp-piece|{}|{}", m.conversation, m.id), &json)?;
+                self.c.execute("INSERT OR REPLACE INTO mp_pieces (conversation, id, piece) VALUES (?1,?2,?3)", params![m.conversation, m.id, sp])?;
+            }
+        }
         Ok(n == 1)
+    }
+
+    /// Efface un message à la demande de `de_moi` (moi, ou l'autre personne). Seul l'auteur d'un message peut l'effacer.
+    pub fn supprimer_message(&self, conversation: &str, id: &str, de_moi: bool, maintenant: i64) -> Res<Suppression> {
+        let ligne: Option<i64> = self
+            .c
+            .query_row("SELECT de_moi FROM mp_messages WHERE conversation = ?1 AND id = ?2", params![conversation, id], |r| r.get(0))
+            .optional()?;
+        match ligne {
+            Some(auteur) if (auteur != 0) != de_moi => Ok(Suppression::Refusee),
+            Some(_) => {
+                let piece = self.piece_de(conversation, id)?;
+                for t in ["mp_messages", "mp_pieces", "mp_fichiers_locaux"] {
+                    self.c.execute(&format!("DELETE FROM {t} WHERE conversation = ?1 AND id = ?2"), params![conversation, id])?;
+                }
+                self.c.execute(
+                    "INSERT OR REPLACE INTO mp_supprimes (conversation, id, de_moi, le) VALUES (?1,?2,?3,?4)",
+                    params![conversation, id, de_moi as i64, maintenant],
+                )?;
+                self.c.execute("DELETE FROM mp_supprimes WHERE le < ?1", [maintenant - 100 * 86_400_000])?;
+                Ok(Suppression::Faite(piece))
+            }
+            None => {
+                self.c.execute(
+                    "INSERT OR REPLACE INTO mp_supprimes (conversation, id, de_moi, le) VALUES (?1,?2,?3,?4)",
+                    params![conversation, id, de_moi as i64, maintenant],
+                )?;
+                Ok(Suppression::EnAttente)
+            }
+        }
+    }
+
+    /// Le message est-il de moi ? (`None` : il n'existe pas.)
+    pub fn message_de_moi(&self, conversation: &str, id: &str) -> Res<Option<bool>> {
+        Ok(self
+            .c
+            .query_row("SELECT de_moi FROM mp_messages WHERE conversation = ?1 AND id = ?2", params![conversation, id], |r| r.get::<_, i64>(0))
+            .optional()?
+            .map(|v| v != 0))
+    }
+
+    /// Le fichier joint à un message, avec sa clé.
+    pub fn piece_de(&self, conversation: &str, id: &str) -> Res<Option<PieceMp>> {
+        let b: Option<Vec<u8>> = self
+            .c
+            .query_row("SELECT piece FROM mp_pieces WHERE conversation = ?1 AND id = ?2", params![conversation, id], |r| r.get(0))
+            .optional()?;
+        b.map(|b| {
+            let clair = ouvrir_scelle(self.cle, &format!("mp-piece|{conversation}|{id}"), &b)?;
+            Ok(serde_json::from_slice(&clair)?)
+        })
+        .transpose()
+    }
+
+    pub fn fichier_local(&self, conversation: &str, id: &str) -> Res<Option<Vec<u8>>> {
+        let b: Option<Vec<u8>> = self
+            .c
+            .query_row("SELECT donnees FROM mp_fichiers_locaux WHERE conversation = ?1 AND id = ?2", params![conversation, id], |r| r.get(0))
+            .optional()?;
+        b.map(|b| ouvrir_scelle(self.cle, &format!("mp-fichier|{conversation}|{id}"), &b)).transpose()
+    }
+
+    pub fn garder_fichier_local(&self, conversation: &str, id: &str, octets: &[u8]) -> Res<()> {
+        // Seulement pour un message qui existe encore (un message effacé entre-temps ne laisse rien derrière lui).
+        if self.message_de_moi(conversation, id)?.is_none() {
+            return Ok(());
+        }
+        let s = sceller(self.cle, &format!("mp-fichier|{conversation}|{id}"), octets)?;
+        self.c.execute("INSERT OR REPLACE INTO mp_fichiers_locaux (conversation, id, donnees) VALUES (?1,?2,?3)", params![conversation, id, s])?;
+        Ok(())
     }
 
     /// Messages d'une conversation, du plus ancien au plus récent (les `limite` derniers).
     pub fn conversation(&self, peer: &str, limite: u32) -> Res<Vec<MessagePrive>> {
-        self.lire_conversation(peer, i64::from(limite.clamp(1, 500)))
+        self.lire_conversation(peer, i64::from(limite.clamp(1, 5000)))
     }
 
     /// La conversation entière (export des données).
@@ -414,23 +574,61 @@ impl Ops<'_> {
 
     fn lire_conversation(&self, peer: &str, limite: i64) -> Res<Vec<MessagePrive>> {
         let mut st = self.c.prepare_cached(
-            "SELECT id, de_moi, appareil, cree_le, corps FROM
-               (SELECT * FROM mp_messages WHERE conversation = ?1 ORDER BY cree_le DESC, id DESC LIMIT ?2)
-             ORDER BY cree_le, id",
+            "SELECT m.id, m.de_moi, m.appareil, m.cree_le, m.corps, p.piece FROM
+               (SELECT * FROM mp_messages WHERE conversation = ?1 ORDER BY cree_le DESC, id DESC LIMIT ?2) m
+             LEFT JOIN mp_pieces p ON p.conversation = m.conversation AND p.id = m.id
+             ORDER BY m.cree_le, m.id",
         )?;
         let lignes = st
             .query_map(params![peer, limite], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, Vec<u8>>(4)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Vec<u8>>(4)?,
+                    r.get::<_, Option<Vec<u8>>>(5)?,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        lignes
-            .into_iter()
-            .map(|(id, moi, appareil, cree_le, corps)| {
-                let texte = String::from_utf8(ouvrir_scelle(self.cle, &format!("mp|{peer}|{id}"), &corps)?)
-                    .map_err(|_| Erreur::Stockage("message illisible".into()))?;
-                Ok(MessagePrive { id, conversation: peer.to_string(), de_moi: moi != 0, appareil, cree_le, texte })
-            })
-            .collect()
+        lignes.into_iter().map(|(id, moi, appareil, cree_le, corps, piece)| self.message_depuis(peer, id, moi != 0, appareil, cree_le, &corps, piece.as_deref())).collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn message_depuis(&self, peer: &str, id: String, de_moi: bool, appareil: String, cree_le: i64, corps: &[u8], piece: Option<&[u8]>) -> Res<MessagePrive> {
+        let texte = String::from_utf8(ouvrir_scelle(self.cle, &format!("mp|{peer}|{id}"), corps)?)
+            .map_err(|_| Erreur::Stockage("message illisible".into()))?;
+        let secret: Option<PieceMp> = piece
+            .map(|b| -> Res<PieceMp> { Ok(serde_json::from_slice(&ouvrir_scelle(self.cle, &format!("mp-piece|{peer}|{id}"), b)?)?) })
+            .transpose()?;
+        Ok(MessagePrive { id, conversation: peer.to_string(), de_moi, appareil, cree_le, texte, piece: secret.as_ref().map(PieceVue::from), secret })
+    }
+
+    /// Cherche dans tous les messages privés (ou dans ceux d'une seule conversation), du plus récent au plus ancien.
+    /// Tous les mots demandés doivent y figurer, sans tenir compte des majuscules ni des accents ; le nom d'un
+    /// fichier joint compte aussi. Les messages sont déchiffrés un par un : rien n'est jamais écrit en clair.
+    pub fn chercher(&self, mots: &[String], avec: Option<&str>, depuis: i64, limite: usize) -> Res<Vec<MessagePrive>> {
+        let mut st = self.c.prepare_cached(
+            "SELECT m.conversation, m.id, m.de_moi, m.appareil, m.cree_le, m.corps, p.piece
+             FROM mp_messages m LEFT JOIN mp_pieces p ON p.conversation = m.conversation AND p.id = m.id
+             WHERE (?1 IS NULL OR m.conversation = ?1) AND m.cree_le >= ?2
+             ORDER BY m.cree_le DESC, m.id DESC",
+        )?;
+        let mut lignes = st.query(params![avec, depuis])?;
+        let mut trouves = vec![];
+        while let Some(r) = lignes.next()? {
+            let (conv, id, moi, appareil, cree_le, corps, piece): (String, String, i64, String, i64, Vec<u8>, Option<Vec<u8>>) =
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?);
+            let m = self.message_depuis(&conv, id, moi != 0, appareil, cree_le, &corps, piece.as_deref())?;
+            let meule = simplifier(&format!("{} {}", m.texte, m.piece.as_ref().map(|p| p.nom.as_str()).unwrap_or("")));
+            if mots.iter().all(|mot| meule.contains(mot.as_str())) {
+                trouves.push(m);
+                if trouves.len() >= limite {
+                    break;
+                }
+            }
+        }
+        Ok(trouves)
     }
 
     pub fn conversations(&self) -> Res<Vec<String>> {
@@ -479,7 +677,7 @@ mod tests {
         let st = s();
         st.avec(|o| {
             o.meta_ecrire("compte", b"CLE-SECRETE-EN-CLAIR")?;
-            o.ajouter_message(&MessagePrive { id: "m1".into(), conversation: "c".into(), de_moi: true, appareil: "a".into(), cree_le: 1, texte: "bonjour secret".into() })?;
+            o.ajouter_message(&MessagePrive::texte_seul("m1", "c", true, "a", 1, "bonjour secret"))?;
             o.sauver_session("u", "d", "s", b"PICKLE-EN-CLAIR", 1)?;
             Ok(())
         })
@@ -562,7 +760,7 @@ mod tests {
     fn messages_dedoublonnes_et_ordonnes() {
         let st = s();
         st.avec(|o| {
-            let m = |id: &str, t: i64| MessagePrive { id: id.into(), conversation: "bob".into(), de_moi: false, appareil: "a".into(), cree_le: t, texte: format!("t{t}") };
+            let m = |id: &str, t: i64| MessagePrive::texte_seul(id, "bob", false, "a", t, &format!("t{t}"));
             assert!(o.ajouter_message(&m("b", 20))?);
             assert!(o.ajouter_message(&m("a", 10))?);
             assert!(!o.ajouter_message(&m("a", 99))?, "même id : ignoré");

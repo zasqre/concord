@@ -23,6 +23,11 @@ Ces points de la liste d'origine sont **faits et testés** :
 * Rôles à volonté avec modèles, droits groupés (fichiers, surnom, bots), bots ([BOTS.md](BOTS.md)).
 * Communauté officielle d'accueil avec rôle d'arrivée et animation de bienvenue.
 * Sons d'appel et de salon vocal ; 13 thèmes, couleur d'accent, taille du texte, heure 12 h.
+* Version iPhone (liste ↔ conversation, feuilles du bas, zones sûres).
+* Fichiers, images et **messages vocaux** dans les messages privés, chiffrés de bout en bout ; messages vocaux aussi dans les salons.
+* Supprimer ses messages privés des deux côtés ; recherche dans les messages privés (sur l'appareil, sans que le serveur sache ce qu'on cherche).
+* Appeler quelqu'un de hors ligne (appel manqué livré à sa prochaine connexion) ; quitter un appel sans le couper pour les autres, coupure automatique après 5 minutes sans personne.
+* Bouton « Paramètres » visible (engrenage) sur la communauté, avec point rouge s'il y a des signalements.
 
 ## Ce qu'il reste à faire avant d'inviter du monde
 
@@ -44,7 +49,6 @@ Ces points de la liste d'origine sont **faits et testés** :
 
 * **Changement de clé du serveur** qui garde l'historique (re‑chiffrer tous les messages et fichiers) : utile
   après une fuite de `cle-serveur.key`. Aujourd'hui, une nouvelle clé veut dire un serveur neuf.
-* **Pièces jointes dans les messages privés**, chiffrées de bout en bout.
 * **Chiffrer aussi les noms de fichiers** et les détails de signalement dans la base.
 * **Analyse antivirus** des fichiers non‑images avant qu'on les télécharge (ClamAV côté serveur).
 * **Lien « Se désinscrire / me faire oublier »** qui fonctionne sans être connecté (avec preuve par un autre moyen).
@@ -59,7 +63,6 @@ Ces points de la liste d'origine sont **faits et testés** :
 * **Emojis et autocollants** propres à une communauté, **bannière de communauté**.
 * **Thème personnalisé** : choisir ses propres couleurs, et **importer / exporter** un thème.
 * **Liste d'amis plus riche** : groupes de contacts, « me contacter seulement via mes contacts » (déjà vrai pour les MP ; manque un réglage pour la recherche par pseudo).
-* **Pièces jointes dans les messages privés** (voir plus haut) : l'interface le propose déjà pour les salons, pas pour les MP.
 
 ## Sécurité en plus
 
@@ -84,6 +87,12 @@ Ces points de la liste d'origine sont **faits et testés** :
 
 ## Appels
 
+* **Partage d'écran depuis l'iPhone** : iOS ne l'autorise pas dans une vue web ; il faut une extension native « Broadcast
+  Upload » (ReplayKit) dans le projet Xcode, qui envoie les images à l'application. Faisable, mais impossible à tester ici.
+* **Appels qui sonnent même appli fermée** (iPhone : CallKit + notifications push VoIP, avec un petit service de
+  push ; c'est la vraie réponse à « ça ne sonne pas sur téléphone »).
+* **Messages vocaux** : vitesse de lecture (1,5×, 2×), forme d'onde, « maintenir pour enregistrer » comme sur les messageries mobiles.
+* **Transcription locale** des messages vocaux (modèle Whisper tournant sur l'appareil, rien ne part).
 * **Vrai partage d'écran sur Mac** avec une capture native (ScreenCaptureKit) pilotée depuis Rust.
 * **Suppression de bruit** du micro (RNNoise) et **annulation d'écho** réglable.
 * **Appels de groupe plus grands** avec un SFU (un serveur qui relaie, type LiveKit) au lieu du maillage,

@@ -16,9 +16,10 @@ import { cmd, api, phrase } from "./reseau.js";
 import { crochets } from "./chat.js";
 import { prefs } from "./reglages.js";
 import { confirmer } from "./modale.js";
-import { contexteAudio, sonnerie, arreterSonnerie, jouer } from "./sons.js";
+import { contexteAudio, sonnerie, arreterSonnerie, jouer, modeAudioSysteme } from "./sons.js";
 import { montrer as montrerPanneau } from "./telephone.js";
 import { contraintesMicro, contraintesCamera, erreurMedia, medias } from "./peripheriques.js";
+import { estIos } from "./plateforme.js";
 
 const { etat, PERMS } = D;
 const SIGNAL_MAX = 15000; // le serveur refuse plus de 16 Kio
@@ -29,8 +30,25 @@ const DELAI_CONNEXION_MS = 25000; // au-delà, une connexion encore « en cours 
 let appel = null;
 let minuteurParole = 0;
 let minuteurReseau = 0;
+let minuteurAttente = 0;
+let minuteurSonnerie = 0;
 
 export const enAppel = () => appel !== null;
+
+/** Les appels directs encore ouverts qui me concernent (d'après le serveur), que j'y sois ou non.
+ *  appel_id → { appel_id, avec, avec_pseudo, etat, presents, finPerf (quand il se fermera, en temps local), entrant } */
+export const ouverts = new Map();
+/** Quelqu'un avec qui j'ai raccroché avant même de savoir quel était l'identifiant de l'appel : si le serveur
+ *  l'a quand même créé, on le quitte dès qu'il nous le dit (sinon il restait ouvert « dans le vide »). */
+const annules = new Map();
+const DELAI_SONNERIE_MS = 45000;
+const DELAI_RETOUR_MAX_MS = 60000; // hors connexion plus longtemps que ça : on se retire de l'appel (on pourra le rejoindre)
+
+/** L'appel ouvert avec cette personne, si j'y suis absent (c'est lui qu'on peut rejoindre). */
+export function appelARejoindre(uid) {
+  for (const e of ouverts.values()) if (e.avec === uid && !(appel && appel.appelId === e.appel_id)) return e;
+  return null;
+}
 
 /* =========================================================
    Petits outils
@@ -300,7 +318,9 @@ async function basculerEcran() {
     appel.ecranFlux = null;
   } else {
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      toast("Le partage d'écran n'est pas disponible sur ce système dans cette version de Concord.");
+      toast(estIos
+        ? "Partager l'écran de l'iPhone n'est pas possible pour le moment : iOS ne le permet pas à une appli comme celle-ci. Tu vois en revanche l'écran partagé par les autres."
+        : "Le partage d'écran n'est pas disponible sur ce système.");
       return;
     }
     try {
@@ -455,11 +475,41 @@ function majControles() {
   regler("#appel-camera", x.camera, x.camera ? "Éteindre la caméra" : "Activer la caméra", droitsSalon !== null && !D.peut(droitsSalon, PERMS.VIDEO));
   const icoCam = $("#appel-camera .ico", c);
   if (icoCam) icoCam.replaceWith(iconeEl(x.camera ? "camera" : "camera_barre"));
-  regler("#appel-ecran", x.ecran, x.ecran ? "Arrêter le partage d'écran" : "Partager mon écran", droitsSalon !== null && !D.peut(droitsSalon, PERMS.PARTAGE_ECRAN));
+  const ecranPossible = Boolean(navigator.mediaDevices?.getDisplayMedia);
+  regler("#appel-ecran", x.ecran, x.ecran ? "Arrêter le partage d'écran" : ecranPossible ? "Partager mon écran" : "Partager mon écran (indisponible sur ce téléphone)", droitsSalon !== null && !D.peut(droitsSalon, PERMS.PARTAGE_ECRAN));
+  $("#appel-ecran", c)?.classList.toggle("indisponible", !ecranPossible);
+}
+
+/** Ce qu'on dit pendant qu'on est seul dans un appel direct. */
+function libelleAttente() {
+  const a = appel;
+  if (a.dejaEuQuelquun) return `${nom(a.avec)} a quitté l'appel.`;
+  if (a.horsLigne) return "Cette personne n'est pas connectée : l'appel reste ouvert, elle le verra dès qu'elle ouvrira Concord.";
+  if (performance.now() - a.debut > DELAI_SONNERIE_MS) return "Pas de réponse pour l'instant. L'appel reste ouvert.";
+  return a.etat === "connexion" ? "Connexion…" : "Ça sonne…";
+}
+
+const mmss = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+
+/** « L'appel se ferme dans 4:32 » tant qu'on est seul. */
+function texteCompte() {
+  return appel?.finPerf != null && !appel.autrePresent ? `L'appel se ferme dans ${mmss(appel.finPerf - performance.now())}` : "";
+}
+
+/** Une fois par seconde, pendant l'attente : le compte à rebours, et la fin de la sonnerie après 45 s. */
+function majAttente() {
+  if (!appel || appel.genre !== "mp") return;
+  if (!appel.autrePresent && performance.now() - appel.debut > DELAI_SONNERIE_MS) arreterSonnerie();
+  const t = $("#appel-attente-texte"), c = $("#appel-compte");
+  if (t) t.textContent = libelleAttente();
+  if (c) c.textContent = texteCompte();
+  const sous = $("#appel .appel-tete .doux");
+  if (sous && !appel.autrePresent) sous.textContent = libelleAttente();
+  majBarre();
 }
 
 function titreAppel() {
-  if (appel.genre === "mp") return { titre: `Appel avec ${nom(appel.avec)}`, sous: { "sonne-sortant": "Ça sonne…", "sonne-entrant": "", "en-cours": "", "connexion": "Connexion…" }[appel.etat] ?? "" };
+  if (appel.genre === "mp") return { titre: `Appel avec ${nom(appel.avec)}`, sous: appel.autrePresent ? "" : libelleAttente() };
   const s = D.trouverSalon(appel.salonId), c = D.communauteDuSalon(appel.salonId);
   return { titre: s ? s.nom : "Salon vocal", sous: c?.nom ?? "" };
 }
@@ -470,10 +520,15 @@ function majBarre() {
   if (!appel) return;
   const { titre } = titreAppel();
   const lien = [...appel.pairs.values()];
-  const probleme = lien.some((p) => p.etatLien === "echec") ? "Connexion impossible" : lien.some((p) => p.etatLien === "coupure") ? "Reconnexion…" : lien.some((p) => p.etatLien === "connexion") ? "Connexion…" : appel.etat === "en-cours" ? "Connecté" : appel.etat === "sonne-sortant" ? "Ça sonne…" : "Connexion…";
+  const seul = appel.genre === "mp" && !appel.autrePresent;
+  const compte = seul && appel.finPerf != null ? ` · ${mmss(appel.finPerf - performance.now())}` : "";
+  const probleme = seul
+    ? (appel.dejaEuQuelquun ? "En attente de retour" : appel.horsLigne ? "Pas connecté·e" : performance.now() - appel.debut > DELAI_SONNERIE_MS ? "Sans réponse" : "Ça sonne…") + compte
+    : lien.some((p) => p.etatLien === "echec") ? "Connexion impossible" : lien.some((p) => p.etatLien === "coupure") ? "Reconnexion…" : lien.some((p) => p.etatLien === "connexion") ? "Connexion…" : appel.etat === "en-cours" ? "Connecté" : appel.etat === "sonne-sortant" ? "Ça sonne…" : "Connexion…";
   $("#barre-vocale-titre").textContent = appel.genre === "mp" ? `Appel : ${nom(appel.avec)}` : probleme === "Connecté" ? "Vocal connecté" : probleme;
   $("#barre-vocale-sous").textContent = appel.genre === "mp" ? probleme : `${titre} · ${D.communauteDuSalon(appel.salonId)?.nom ?? ""}`;
   $("#barre-vocale").dataset.etat = probleme === "Connecté" ? "ok" : probleme === "Connexion impossible" ? "echec" : "attente";
+  $("#barre-vocale-quitter").title = $("#barre-vocale-quitter").ariaLabel = "Quitter l'appel";
 }
 
 function dessinerAppel() {
@@ -481,19 +536,21 @@ function dessinerAppel() {
   if (!appel) { zone.hidden = true; zone.replaceChildren(); return; }
   const { titre, sous } = titreAppel();
   const bouton = (id, icone, onClick, classe = "") => el("button", { type: "button", id, classe: `bouton-rond ${classe}`.trim(), onClick }, iconeEl(icone));
-  const attente = appel.genre === "mp" && appel.etat !== "en-cours";
+  const attente = appel.genre === "mp" && !appel.autrePresent;
   zone.replaceChildren(
     el("header", { classe: "appel-tete" },
       el("div", {}, el("h2", { texte: titre }), el("p", { classe: "doux", texte: sous })),
       el("button", { type: "button", classe: "bouton-rond", id: "appel-reduire", title: "Revenir aux messages", "aria-label": "Revenir aux messages", onClick: masquerAppel }, iconeEl("reduire"))),
     el("div", { classe: "appel-grille" },
-      attente ? el("div", { classe: "appel-attente" }, avatar(nom(appel.avec) === "Toi" ? "?" : D.pseudoDe(appel.avec), 0, appel.avec), el("strong", { texte: D.nomAffiche(appel.avec, D.pseudoDe(appel.avec)) }), el("span", { classe: "doux", texte: "Ça sonne…" })) : null),
+      attente ? el("div", { classe: "appel-attente" }, avatar(nom(appel.avec) === "Toi" ? "?" : D.pseudoDe(appel.avec), 0, appel.avec), el("strong", { texte: D.nomAffiche(appel.avec, D.pseudoDe(appel.avec)) }), el("span", { classe: "doux", id: "appel-attente-texte", texte: libelleAttente() }), el("span", { classe: "appel-compte", id: "appel-compte", texte: texteCompte() })) : null),
     el("div", { classe: "appel-controles" },
       bouton("appel-micro", "micro", basculerMicro),
       bouton("appel-casque", "casque", basculerSourd),
       bouton("appel-camera", "camera_barre", basculerCamera),
       bouton("appel-ecran", "ecran", basculerEcran),
       bouton("appel-raccrocher", "raccrocher", () => terminer(), "raccrocher")));
+  const rac = $("#appel-raccrocher");
+  if (rac) rac.title = rac.ariaLabel = appel.genre === "mp" ? "Quitter l'appel" : "Quitter le salon vocal";
   appel.tuiles = new Map();
   zone.hidden = false;
   majGrille();
@@ -519,10 +576,13 @@ function nouvelAppel(genre, extra) {
   appel = {
     genre, etat: "connexion", ice: [], pairs: new Map(), tuiles: new Map(), analyseurs: new Map(),
     micro: null, cameraFlux: null, ecranFlux: null, muet: Boolean(prefs.audio.microCoupe), sourd: false, mueteForce: false,
-    dansListe: false, enCours: false, ...extra,
+    dansListe: false, enCours: false, autrePresent: false, dejaEuQuelquun: false, horsLigne: false, finPerf: null, debut: performance.now(), ...extra,
   };
   etat.appel = appel;
+  modeAudioSysteme("play-and-record"); // iPhone : conversation (micro + haut-parleur), pas simple lecture
   boucleParole();
+  clearInterval(minuteurAttente);
+  if (genre === "mp") minuteurAttente = setInterval(majAttente, 1000);
   D.notifier("appel");
 }
 
@@ -533,11 +593,15 @@ function nettoyer({ prevenir = true, message = "" } = {}) {
   arreterSonnerie();
   jouer(a.genre === "salon" ? "quitter" : "fin");
   clearInterval(minuteurParole);
+  clearInterval(minuteurAttente);
   clearTimeout(minuteurReseau);
+  modeAudioSysteme("playback");
   if (prevenir) {
     if (a.genre === "salon") cmd("ws", { t: "voix_quitter" }).catch(() => {});
     else if (a.appelId) cmd("ws", { t: "appel_terminer", d: { appel_id: a.appelId } }).catch(() => {});
-  }
+    // On a raccroché avant que le serveur nous donne l'identifiant de l'appel : on le quittera dès qu'il l'annonce.
+    else annules.set(a.avec, Date.now());
+  } else if (a.appelId) { ouverts.delete(a.appelId); D.notifier("appels-ouverts"); }
   for (const uid of [...a.pairs.keys()]) fermerPair(uid);
   arreterFlux(a.micro); arreterFlux(a.cameraFlux); arreterFlux(a.ecranFlux);
   appel = null;
@@ -549,7 +613,13 @@ function nettoyer({ prevenir = true, message = "" } = {}) {
   if (message) toast(message);
 }
 
-export function terminer(message = "") { nettoyer({ prevenir: true, message }); }
+/** Quitter l'appel. Pour un appel direct, il CONTINUE pour l'autre personne (5 minutes au plus) : on peut le rejoindre. */
+export function terminer(message = "") {
+  if (!message && appel?.genre === "mp" && appel.autrePresent) {
+    message = `Tu as quitté l'appel. ${nom(appel.avec)} peut y rester 5 minutes : tu peux le rejoindre depuis la conversation.`;
+  }
+  nettoyer({ prevenir: true, message });
+}
 
 /* ---------- Salon vocal ---------- */
 export async function rejoindreVocal(salon) {
@@ -576,11 +646,18 @@ export async function rejoindreVocal(salon) {
 }
 
 /* ---------- Appel direct ---------- */
+const presenceDe = (uid) => crochets.presenceDe?.(uid) ?? etat.presences.get(uid)?.presence ?? null;
+
 export async function appeler(uid, avecVideo = false) {
   if (!uid || uid === etat.moi.id) return;
   if (appel) { toast("Tu es déjà en appel."); afficherAppel(); return; }
   if (!navigator.mediaDevices?.getUserMedia) { toast("Les appels ne sont pas disponibles ici."); return; }
-  nouvelAppel("mp", { avec: uid, etat: "sonne-sortant", appelId: null });
+  contexteAudio(); // on est dans un geste (toucher) : c'est le bon moment pour réveiller le son sur iPhone
+  // Un appel est déjà ouvert avec cette personne (je l'avais quitté, ou elle m'appelait) : on y retourne.
+  const ouvert = appelARejoindre(uid);
+  if (ouvert) { await rejoindreAppel(ouvert, avecVideo); return; }
+  const horsLigne = presenceDe(uid) === "hors-ligne";
+  nouvelAppel("mp", { avec: uid, etat: "sonne-sortant", appelId: null, horsLigne });
   const mon = appel;
   afficherAppel();
   try { mon.micro = await ouvrirMicro(); }
@@ -592,28 +669,61 @@ export async function appeler(uid, avecVideo = false) {
   if (appel !== mon) { arreterFlux(mon.micro); return; }
   try { await cmd("ws", { t: "appel_inviter", d: { a: uid } }); } catch (e) { terminer(phrase(e)); return; }
   if (avecVideo) basculerCamera();
-  sonnerie("sortant"); // le « tuut… tuut » de l'appel qui sonne chez l'autre
+  if (!horsLigne) sonnerie("sortant"); // le « tuut… tuut » de l'appel qui sonne chez l'autre
+}
+
+/** Revenir dans un appel ouvert (que j'avais quitté, ou qu'on m'avait lancé quand j'étais ailleurs). */
+export async function rejoindreAppel(ouvert, avecVideo = false) {
+  if (appel) { toast("Tu es déjà en appel."); afficherAppel(); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { toast("Les appels ne sont pas disponibles ici."); return; }
+  contexteAudio();
+  if (entrant?.appel_id === ouvert.appel_id) cacherEntrant();
+  arreterSonnerie();
+  nouvelAppel("mp", { avec: ouvert.avec, etat: "connexion", appelId: ouvert.appel_id, finPerf: ouvert.finPerf ?? null });
+  const mon = appel;
+  afficherAppel();
+  try { mon.micro = await ouvrirMicro(); }
+  catch (e) { nettoyer({ prevenir: false, message: erreurMedia(e) }); return; }
+  if (appel !== mon) { arreterFlux(mon.micro); return; }
+  surveiller(etat.moi.id, mon.micro);
+  miseAJourMicro();
+  mon.ice = await serveursIce();
+  if (appel !== mon) { arreterFlux(mon.micro); return; }
+  try { await cmd("ws", { t: "appel_rejoindre", d: { appel_id: ouvert.appel_id } }); } catch (e) { nettoyer({ prevenir: false, message: phrase(e) }); return; }
+  if (avecVideo) basculerCamera();
 }
 
 let entrant = null; // { appel_id, de, de_pseudo }
-function montrerEntrant(d) {
+/** `age` : depuis combien de temps l'appel a été lancé. Au-delà de 45 s ça ne sonne plus, mais on peut encore répondre. */
+function montrerEntrant(d, { age = 0 } = {}) {
   const zone = $("#appel-entrant");
   entrant = d;
+  clearTimeout(minuteurSonnerie);
+  const sonne = age < DELAI_SONNERIE_MS;
   zone.hidden = false;
   zone.replaceChildren(
-    el("div", { classe: "haut" }, avatar(d.de_pseudo, 0, d.de), el("div", { classe: "qui" }, el("strong", { texte: d.de_pseudo }), el("span", { classe: "doux", texte: "t'appelle…" }))),
+    el("div", { classe: "haut" }, avatar(d.de_pseudo, 0, d.de), el("div", { classe: "qui" }, el("strong", { texte: d.de_pseudo }), el("span", { classe: "doux", id: "entrant-texte", texte: sonne ? "t'appelle…" : "a essayé de t'appeler" }))),
     el("div", { classe: "boutons" },
       el("button", { type: "button", classe: "bouton secondaire danger", id: "refuser-appel", texte: "Refuser", onClick: () => repondre(false) }),
       el("button", { type: "button", classe: "bouton", id: "accepter-appel", texte: "Répondre", onClick: () => repondre(true) })));
-  sonnerie("entrant");
+  if (sonne) {
+    sonnerie("entrant");
+    minuteurSonnerie = setTimeout(() => {
+      if (entrant !== d) return;
+      arreterSonnerie();
+      const t = $("#entrant-texte");
+      if (t) t.textContent = "a essayé de t'appeler";
+    }, DELAI_SONNERIE_MS - age);
+  }
   setTimeout(() => $("#accepter-appel")?.focus({ preventScroll: true }), 50);
 }
 
 function cacherEntrant() {
   entrant = null;
+  clearTimeout(minuteurSonnerie);
   $("#appel-entrant").hidden = true;
   $("#appel-entrant").replaceChildren();
-  if (!appel || appel.etat === "en-cours") arreterSonnerie();
+  if (!appel || appel.autrePresent) arreterSonnerie();
 }
 
 async function repondre(accepter) {
@@ -621,6 +731,7 @@ async function repondre(accepter) {
   if (!d) return;
   cacherEntrant();
   arreterSonnerie();
+  contexteAudio();
   if (!accepter) { cmd("ws", { t: "appel_repondre", d: { appel_id: d.appel_id, accepter: false } }).catch(() => {}); return; }
   nouvelAppel("mp", { avec: d.de, etat: "connexion", appelId: d.appel_id });
   const mon = appel;
@@ -670,24 +781,61 @@ function surVoix(salonId) {
   majBarre();
 }
 
-function surEtatAppel({ appel_id, etat: s, avec }) {
-  if (appel?.genre === "mp" && (appel.appelId === appel_id || (!appel.appelId && appel.avec === avec))) {
-    const a = appel;
-    if (s === "sonne") { a.appelId = appel_id; return; }
-    if (s === "en_cours") {
-      a.appelId = appel_id; a.etat = "en-cours"; a.enCours = true;
-      arreterSonnerie();
-      jouer("connecte");
-      if (!a.pairs.has(avec)) creerPair(avec);
-      dessinerAppel();
-      diffuserEtat();
+/** Le serveur dit qui est dans l'appel : on crée ou on ferme les liaisons, et on met l'écran à jour. */
+function appliquerPresence(a, presents, restantMs) {
+  a.finPerf = restantMs != null ? performance.now() + restantMs : null;
+  const autre = a.avec;
+  const la = presents.includes(autre);
+  if (la && !a.autrePresent) {
+    a.autrePresent = true; a.enCours = true; a.etat = "en-cours";
+    arreterSonnerie();
+    jouer(a.dejaEuQuelquun ? "arrivee" : "connecte");
+    a.dejaEuQuelquun = true;
+    if (!a.pairs.has(autre)) creerPair(autre);
+    dessinerAppel();
+    diffuserEtat();
+  } else if (!la && a.autrePresent) {
+    // Elle a quitté l'appel (ou sa connexion est tombée) : on referme la liaison, l'appel reste ouvert pour elle.
+    a.autrePresent = false; a.enCours = false;
+    jouer("depart");
+    fermerPair(autre);
+    dessinerAppel();
+  } else majAttente();
+  majBarre();
+}
+
+const FINIS = new Set(["termine", "refuse", "manque"]);
+
+function surEtatAppel({ appel_id, etat: s, avec, presents = [], restant_ms = null }) {
+  const fini = FINIS.has(s);
+  if (fini) ouverts.delete(appel_id);
+  else {
+    const avant = ouverts.get(appel_id);
+    ouverts.set(appel_id, { ...avant, appel_id, avec, etat: s, presents, finPerf: restant_ms != null ? performance.now() + restant_ms : null, entrant: avant?.entrant ?? false });
+  }
+  D.notifier("appels-ouverts");
+  const a = appel;
+  if (a?.genre === "mp" && (a.appelId === appel_id || (!a.appelId && a.avec === avec))) {
+    a.appelId = appel_id;
+    if (fini) {
+      const raison = { refuse: `${nom(avec)} a refusé l'appel.`, manque: `${nom(avec)} n'a pas répondu.`, termine: "L'appel est terminé." }[s] ?? "L'appel est terminé.";
+      nettoyer({ prevenir: false, message: raison });
       return;
     }
-    const raison = { refuse: `${nom(avec)} n'a pas répondu à l'appel.`, manque: `${nom(avec)} n'a pas répondu.`, termine: "L'appel est terminé." }[s] ?? "L'appel est terminé.";
-    nettoyer({ prevenir: false, message: raison });
-  } else if (entrant && entrant.appel_id === appel_id && s !== "sonne" && s !== "en_cours") {
-    cacherEntrant();
-    if (s === "manque") toast(`Appel manqué de ${D.pseudoDe(avec)}`);
+    appliquerPresence(a, presents, restant_ms);
+    // On avait raccroché avant de connaître l'appel : il ne doit pas rester ouvert pour rien.
+    return;
+  }
+  if (!fini && !a && s === "sonne" && annules.has(avec) && Date.now() - annules.get(avec) < 30000) {
+    annules.delete(avec);
+    cmd("ws", { t: "appel_terminer", d: { appel_id } }).catch(() => {});
+    return;
+  }
+  if (entrant && entrant.appel_id === appel_id) {
+    if (fini) {
+      cacherEntrant();
+      if (s === "manque") toast(`Appel manqué de ${D.pseudoDe(avec)}`);
+    } else if (presents.includes(etat.moi.id)) cacherEntrant(); // j'ai répondu depuis une autre fenêtre
   }
 }
 
@@ -697,7 +845,45 @@ function surEntrant(d) {
     cmd("ws", { t: "appel_repondre", d: { appel_id: d.appel_id, accepter: false } }).catch(() => {});
     return;
   }
+  ouverts.set(d.appel_id, { appel_id: d.appel_id, avec: d.de, avec_pseudo: d.de_pseudo, etat: "sonne", presents: [d.de], finPerf: null, entrant: true });
+  D.notifier("appels-ouverts");
   montrerEntrant(d);
+}
+
+/** À chaque (re)connexion, le serveur donne la liste exacte des appels ouverts. On s'y aligne : ce qui n'existe plus
+ *  disparaît (plus d'appel « fantôme » ni de sonnerie dans le vide), ce qu'on a manqué hors ligne sonne. */
+let appelsDifferes = false;
+function surAppelsActifs({ appels = [] }) {
+  // La liste arrive dès l'ouverture de la connexion, parfois avant que l'écran de chat soit prêt : on la redemandera.
+  if (!etat.moi) { appelsDifferes = true; return; }
+  const moi = etat.moi.id;
+  ouverts.clear();
+  for (const e of appels) {
+    ouverts.set(e.appel_id, { appel_id: e.appel_id, avec: e.avec, avec_pseudo: e.avec_pseudo ?? null, etat: e.etat, presents: e.presents, entrant: e.entrant, age: e.age_ms,
+      finPerf: e.restant_ms != null ? performance.now() + e.restant_ms : null });
+    if (e.avec_pseudo) D.retenirPseudo?.(e.avec, e.avec_pseudo);
+  }
+  const a = appel;
+  // Le serveur me croit dans un appel avec CET appareil, alors que l'écran n'en sait rien (il a été rechargé ou relancé) :
+  // je le quitte pour que l'autre personne ne parle pas dans le vide. L'appel reste ouvert, je pourrai le rejoindre.
+  if (!a) for (const e of appels) if (e.ici) cmd("ws", { t: "appel_terminer", d: { appel_id: e.appel_id } }).catch(() => {});
+  if (a?.genre === "mp" && a.appelId) {
+    const e = ouverts.get(a.appelId);
+    if (!e) { nettoyer({ prevenir: false, message: "L'appel est terminé." }); }
+    else if (!e.presents.includes(moi)) {
+      // Le serveur ne me compte plus dans l'appel (ma connexion était tombée) : j'y retourne, en repartant de zéro avec l'autre.
+      for (const uid of [...a.pairs.keys()]) fermerPair(uid);
+      a.autrePresent = false; a.enCours = false;
+      cmd("ws", { t: "appel_rejoindre", d: { appel_id: a.appelId } }).catch(() => {});
+      dessinerAppel();
+    } else appliquerPresence(a, e.presents, e.finPerf != null ? e.finPerf - performance.now() : null);
+  }
+  if (entrant && !ouverts.get(entrant.appel_id)?.entrant) cacherEntrant();
+  if (!appel && !entrant) {
+    const sonne = [...ouverts.values()].find((e) => e.entrant);
+    if (sonne) montrerEntrant({ appel_id: sonne.appel_id, de: sonne.avec, de_pseudo: sonne.avec_pseudo ?? D.pseudoDe(sonne.avec) }, { age: sonne.age ?? 0 });
+  }
+  D.notifier("appels-ouverts");
 }
 
 function surErreurServeur(d) {
@@ -712,33 +898,66 @@ function surErreurServeur(d) {
     majControles();
     majTuile(etat.moi.id);
   } else if (d.commande === "appel_inviter" && appel.genre === "mp" && !appel.appelId) nettoyer({ prevenir: false, message: d.message });
+  else if ((d.commande === "appel_rejoindre" || d.commande === "appel_repondre") && appel.genre === "mp" && !appel.autrePresent) {
+    // L'appel n'existe plus (ou je ne peux pas y entrer) : on le dit au lieu de rester sur un écran d'attente.
+    if (appel.appelId) ouverts.delete(appel.appelId);
+    nettoyer({ prevenir: false, message: d.code === "introuvable" ? "Cet appel est terminé." : d.message });
+    D.notifier("appels-ouverts");
+  }
 }
 
 function surConnexion() {
   clearTimeout(minuteurReseau);
-  if (!etat.enLigne && appel) {
-    // Le serveur nous retire de l'appel dès que la connexion tombe : on n'essaie pas de faire semblant.
-    minuteurReseau = setTimeout(() => { if (appel && !etat.enLigne) nettoyer({ prevenir: false, message: "Connexion au serveur perdue : l'appel est terminé." }); }, DELAI_RECONNEXION_MS);
-  } else if (etat.enLigne && appel) {
+  if (!appel) return;
+  if (!etat.enLigne) {
+    // Appel direct : le serveur nous sort de l'appel quand la connexion tombe, mais l'appel reste ouvert pour l'autre
+    // personne. On laisse 1 minute pour revenir ; au retour, le serveur envoie la liste des appels et on y rentre à nouveau.
+    const delai = appel.genre === "mp" ? DELAI_RETOUR_MAX_MS : DELAI_RECONNEXION_MS;
+    minuteurReseau = setTimeout(() => {
+      if (!appel || etat.enLigne) return;
+      nettoyer({ prevenir: false, message: appel.genre === "mp"
+        ? "Connexion perdue : tu as quitté l'appel. Tu pourras le rejoindre dès que tu es de nouveau en ligne."
+        : "Connexion au serveur perdue : l'appel est terminé." });
+    }, delai);
+  } else if (appel.genre !== "mp") {
     nettoyer({ prevenir: false, message: "La connexion a été rétablie, mais l'appel s'était interrompu." });
   }
 }
 
+/** Demande au serveur la liste exacte des appels ouverts, au cas où un événement se serait perdu (application restée en
+ *  arrière-plan, réseau coupé…). Sans ça, une carte « X t'appelle » pouvait rester affichée alors que l'appel était fini. */
+async function reconcilier(forcer = false) {
+  if (!etat.moi || !etat.enLigne) return;
+  if (!forcer && !appel && !entrant && ouverts.size === 0) return;
+  cmd("ws", { t: "appels_sync" }).catch(() => {}); // la réponse arrive comme à la connexion : « appels_actifs »
+}
+
 export function initAppel() {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reconcilier(); });
+  window.addEventListener("focus", () => reconcilier());
+  window.addEventListener("online", () => reconcilier());
+  setInterval(() => { if (entrant || appel?.genre === "mp") reconcilier(); }, 15000);
+  D.abonner("connexion", () => { if (etat.enLigne) reconcilier(); });
+  // L'écran de chat est prêt : si la liste d'appels est arrivée trop tôt, on la redemande maintenant.
+  D.abonner("communautes", () => { if (appelsDifferes && etat.moi) { appelsDifferes = false; reconcilier(true); } });
   crochets.rejoindreVocal = rejoindreVocal;
   crochets.quitterVocal = () => terminer();
   crochets.appeler = appeler;
+  crochets.rejoindreAppel = rejoindreAppel;
+  crochets.appelARejoindre = appelARejoindre;
   $("#barre-vocale-info").addEventListener("click", afficherAppel);
   $("#barre-vocale-quitter").addEventListener("click", () => terminer());
   D.abonner("voix", surVoix);
   D.abonner("signal", recevoirSignal);
   D.abonner("appel-etat", surEtatAppel);
   D.abonner("appel-entrant", surEntrant);
+  D.abonner("appels-actifs", surAppelsActifs);
+  D.abonner("appel-manque", ({ de, de_pseudo }) => toast(`Appel manqué de ${de_pseudo || D.pseudoDe(de)}`));
   D.abonner("erreur-serveur", surErreurServeur);
   D.abonner("connexion", surConnexion);
-  D.abonner("session-terminee", () => { nettoyer({ prevenir: false }); cacherEntrant(); });
+  D.abonner("session-terminee", () => { nettoyer({ prevenir: false }); cacherEntrant(); ouverts.clear(); });
   D.abonner("exclu", () => nettoyer({ prevenir: false }));
-  D.abonner("tout", () => { nettoyer({ prevenir: false }); cacherEntrant(); });
+  D.abonner("tout", () => { nettoyer({ prevenir: false }); cacherEntrant(); ouverts.clear(); });
   // Quand on change de salon ou de vue, l'appel reste connecté mais on ne le cache plus aux messages.
   D.abonner("salon", () => masquerAppel());
   D.abonner("membres", () => { if (appel) majGrille(); });

@@ -12,9 +12,12 @@
 
 use crate::adresse::Adresse;
 use crate::api::{id_sur, Api};
-use crate::e2e::{self, AppareilConnu, ClesAppareil, Enveloppe, Identite, CLES_CIBLE, CLES_SEUIL};
+use crate::e2e::{self, AppareilConnu, ClesAppareil, Enveloppe, Identite, PieceMp, CLES_CIBLE, CLES_SEUIL, PIECE_AAD, PIECE_MAX_OCTETS};
 use crate::erreur::{Erreur, Res};
-use crate::stockage::{Coffre, ContactAppareil, MessagePrive, Stockage};
+use crate::stockage::{simplifier, Coffre, ContactAppareil, MessagePrive, PieceVue, Stockage, Suppression};
+use base64::Engine;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use concord_protocole::*;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -69,9 +72,37 @@ pub struct CodeSecurite {
     pub nb_appareils_lui: usize,
 }
 
+/// Un message que l'autre personne (ou un de mes autres appareils) a effacé.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct MessageEfface {
+    pub conversation: String,
+    pub id: String,
+}
+
 pub struct ResultatReleve {
     pub nouveaux: Vec<MessagePrive>,
+    pub supprimes: Vec<MessageEfface>,
     pub avertissements: Vec<Avertissement>,
+}
+
+/// Ce qu'un message reçu, une fois déchiffré, demande de faire.
+enum Recu {
+    Message(Box<MessagePrive>),
+    Suppression { conversation: String, cible: String, de_moi: bool },
+}
+
+enum Effet {
+    Message(bool),
+    Suppression(Suppression),
+    Rien,
+}
+
+/// Un fichier à joindre : lu sur l'appareil, pas encore chiffré.
+pub struct FichierAJoindre {
+    pub nom: String,
+    pub genre: String,
+    pub octets: Vec<u8>,
+    pub duree_ms: Option<u32>,
 }
 
 pub struct Client {
@@ -349,15 +380,10 @@ impl Client {
         Ok(MpPourAppareil { appareil_id: c.appareil_id.clone(), genre, corps })
     }
 
-    /// Envoie un message privé chiffré à `destinataire` (et une copie chiffrée à tes autres appareils).
-    pub async fn envoyer_mp(&self, destinataire: &str, texte: &str) -> Res<(MessagePrive, Vec<Avertissement>)> {
-        let dest = id_sur(destinataire)?.to_string();
-        let moi_id = self.moi.lock().await.id.clone();
-        if dest == moi_id {
-            return Err(Erreur::Invalide("Écris à quelqu'un d'autre : les notes à soi-même ne sont pas encore possibles.".into()));
-        }
+    /// Vérifie un texte de message privé. `peut_etre_vide` : un fichier peut partir sans texte.
+    fn texte_valide(texte: &str, peut_etre_vide: bool) -> Res<String> {
         let texte = texte.trim_end().to_string();
-        if texte.trim().is_empty() {
+        if texte.trim().is_empty() && !peut_etre_vide {
             return Err(Erreur::Invalide("Le message est vide.".into()));
         }
         if texte.chars().count() > limites::MESSAGE_MAX {
@@ -365,6 +391,34 @@ impl Client {
         }
         if !texte_propre(&texte, true) {
             return Err(Erreur::Invalide("Le message contient des caractères interdits.".into()));
+        }
+        Ok(texte)
+    }
+
+    /// Envoie un message privé chiffré à `destinataire` (et une copie chiffrée à tes autres appareils).
+    pub async fn envoyer_mp(&self, destinataire: &str, texte: &str) -> Res<(MessagePrive, Vec<Avertissement>)> {
+        let texte = Self::texte_valide(texte, false)?;
+        self.envoyer_contenu(destinataire, texte, None).await
+    }
+
+    /// Envoie un fichier (ou un message vocal) avec, si on veut, un texte. Le fichier est chiffré ICI avec une clé
+    /// aléatoire avant de partir : le serveur ne reçoit que des octets illisibles, la clé voyage dans le message privé.
+    pub async fn envoyer_mp_fichier(&self, destinataire: &str, texte: &str, fichier: FichierAJoindre) -> Res<(MessagePrive, Vec<Avertissement>)> {
+        let texte = Self::texte_valide(texte, true)?;
+        if fichier.octets.is_empty() {
+            return Err(Erreur::Invalide("Le fichier est vide.".into()));
+        }
+        if fichier.octets.len() as u64 > PIECE_MAX_OCTETS {
+            return Err(Erreur::Invalide("Ce fichier est trop gros.".into()));
+        }
+        self.envoyer_contenu(destinataire, texte, Some(fichier)).await
+    }
+
+    async fn envoyer_contenu(&self, destinataire: &str, texte: String, fichier: Option<FichierAJoindre>) -> Res<(MessagePrive, Vec<Avertissement>)> {
+        let dest = id_sur(destinataire)?.to_string();
+        let moi_id = self.moi.lock().await.id.clone();
+        if dest == moi_id {
+            return Err(Erreur::Invalide("Écris à quelqu'un d'autre : les notes à soi-même ne sont pas encore possibles.".into()));
         }
 
         let id = self.identite.lock().await;
@@ -377,14 +431,136 @@ impl Client {
         avert.extend(mes.avertissements);
         let autres: Vec<ContactAppareil> = mes.utilisables.into_iter().filter(|c| c.appareil_id != mon_public.appareil_id).collect();
 
+        // Le fichier : chiffré, déposé chez le serveur, puis décrit dans le message (clé comprise).
+        let mut secret: Option<PieceMp> = None;
+        if let Some(f) = &fichier {
+            secret = Some(self.deposer_fichier(&dest, f).await?);
+        }
+
         let t = maintenant_ms();
         let mid = hex_aleatoire(16)?;
-        let env = Enveloppe { v: 1, id: mid.clone(), de: moi_id.clone(), a: dest.clone(), texte: texte.clone(), t };
-        let (avert2, appareil) = self.expedier(&id, &env, &dest, &moi_id, cibles, autres).await?;
-        avert.extend(avert2);
-        let m = MessagePrive { id: mid, conversation: dest, de_moi: true, appareil, cree_le: t, texte };
+        let env = Enveloppe { v: 1, id: mid.clone(), de: moi_id.clone(), a: dest.clone(), texte: texte.clone(), t, piece: secret.clone(), sup: None };
+        let appareil = match self.expedier(&id, &env, &dest, &moi_id, cibles, autres).await {
+            Ok((avert2, appareil)) => {
+                avert.extend(avert2);
+                appareil
+            }
+            Err(e) => {
+                if let Some(p) = &secret {
+                    let _ = self.api.supprimer_fichier_mp(&p.id).await; // le message n'est pas parti : on ne laisse rien chez le serveur
+                }
+                return Err(e);
+            }
+        };
+        let m = MessagePrive { id: mid, conversation: dest, de_moi: true, appareil, cree_le: t, texte, piece: secret.as_ref().map(PieceVue::from), secret };
         self.stock.avec(|o| o.ajouter_message(&m))?;
+        if let (Some(f), Some(_)) = (&fichier, &m.secret) {
+            // Ce qu'on vient d'envoyer reste lisible sur cet appareil, même quand le serveur aura oublié le fichier.
+            self.stock.avec(|o| o.garder_fichier_local(&m.conversation, &m.id, &f.octets))?;
+        }
         Ok((m, avert))
+    }
+
+    /// Chiffre un fichier avec une clé neuve et le dépose chez le serveur.
+    async fn deposer_fichier(&self, dest: &str, f: &FichierAJoindre) -> Res<PieceMp> {
+        let mut cle = [0u8; 32];
+        let mut nonce = [0u8; 24];
+        getrandom::fill(&mut cle).map_err(|e| Erreur::Chiffrement(e.to_string()))?;
+        getrandom::fill(&mut nonce).map_err(|e| Erreur::Chiffrement(e.to_string()))?;
+        let chiffre = XChaCha20Poly1305::new(Key::from_slice(&cle))
+            .encrypt(XNonce::from_slice(&nonce), Payload { msg: &f.octets, aad: PIECE_AAD })
+            .map_err(|_| Erreur::Chiffrement("échec du chiffrement du fichier".into()))?;
+        let id = self.api.envoyer_fichier_mp(dest, chiffre).await?;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        Ok(PieceMp {
+            id,
+            nom: e2e::nom_de_piece(&f.nom),
+            genre: e2e::genre_retenu(&f.genre).to_string(),
+            taille: f.octets.len() as u64,
+            cle: b64.encode(cle),
+            nonce: b64.encode(nonce),
+            duree_ms: f.duree_ms.map(|d| d.min(3_600_000)),
+        })
+    }
+
+    /// Le contenu d'un fichier joint : d'abord sur cet appareil, sinon chez le serveur (déchiffré, vérifié, puis gardé).
+    /// Renvoie (type sûr à afficher, nom, octets).
+    pub async fn lire_piece(&self, avec: &str, message: &str) -> Res<(String, String, Vec<u8>)> {
+        let conv = id_sur(avec)?.to_string();
+        let piece = self
+            .stock
+            .avec(|o| o.piece_de(&conv, message))?
+            .ok_or_else(|| Erreur::Invalide("Ce message n'a pas de fichier.".into()))?;
+        let octets = match self.stock.avec(|o| o.fichier_local(&conv, message))? {
+            Some(o) => o,
+            None => {
+                let chiffre = self.api.telecharger_fichier_mp(&piece.id, (PIECE_MAX_OCTETS + 1024) as usize).await.map_err(|e| match e {
+                    Erreur::Serveur { statut: 404, .. } => Erreur::Invalide("Ce fichier n'est plus chez le serveur (il est effacé après un certain temps).".into()),
+                    autre => autre,
+                })?;
+                let b64 = base64::engine::general_purpose::STANDARD;
+                let cle = b64.decode(&piece.cle).map_err(|_| Erreur::Chiffrement("clé de fichier invalide".into()))?;
+                let nonce = b64.decode(&piece.nonce).map_err(|_| Erreur::Chiffrement("nonce de fichier invalide".into()))?;
+                if cle.len() != 32 || nonce.len() != 24 {
+                    return Err(Erreur::Chiffrement("clé de fichier invalide".into()));
+                }
+                let clair = XChaCha20Poly1305::new(Key::from_slice(&cle))
+                    .decrypt(XNonce::from_slice(&nonce), Payload { msg: &chiffre, aad: PIECE_AAD })
+                    .map_err(|_| Erreur::Securite("le fichier a été modifié ou ne correspond pas au message".into()))?;
+                if clair.len() as u64 != piece.taille {
+                    return Err(Erreur::Securite("le fichier n'a pas la taille annoncée".into()));
+                }
+                self.stock.avec(|o| o.garder_fichier_local(&conv, message, &clair))?;
+                clair
+            }
+        };
+        // Une image est reconnue d'après ses octets, jamais d'après ce que l'expéditeur annonce.
+        let genre = if piece.genre.starts_with("image/") {
+            e2e::detecter_image(&octets).unwrap_or("application/octet-stream").to_string()
+        } else {
+            piece.genre.clone()
+        };
+        Ok((genre, piece.nom, octets))
+    }
+
+    /// Supprime un de TES messages, ici et chez l'autre personne (et sur tes autres appareils).
+    pub async fn supprimer_mp(&self, avec: &str, message: &str) -> Res<()> {
+        let dest = id_sur(avec)?.to_string();
+        id_sur(message)?;
+        match self.stock.avec(|o| o.message_de_moi(&dest, message))? {
+            Some(true) => {}
+            Some(false) => return Err(Erreur::Invalide("Tu peux supprimer seulement tes propres messages.".into())),
+            None => return Err(Erreur::Invalide("Ce message n'existe plus.".into())),
+        }
+        let moi_id = self.moi.lock().await.id.clone();
+        let id = self.identite.lock().await;
+        let mon_public = id.public();
+        let Annuaire { utilisables: cibles, .. } = self.actualiser_contacts(&dest, None).await?;
+        if cibles.is_empty() {
+            return Err(Erreur::Invalide("Cette personne n'est pas joignable en chiffré pour l'instant : réessaie plus tard.".into()));
+        }
+        let mes = self.actualiser_contacts(&moi_id, Some(&mon_public)).await?;
+        let autres: Vec<ContactAppareil> = mes.utilisables.into_iter().filter(|c| c.appareil_id != mon_public.appareil_id).collect();
+        let env = Enveloppe { v: 1, id: hex_aleatoire(16)?, de: moi_id.clone(), a: dest.clone(), texte: String::new(), t: maintenant_ms(), piece: None, sup: Some(message.to_string()) };
+        self.expedier(&id, &env, &dest, &moi_id, cibles, autres).await?;
+        drop(id);
+        let s = self.stock.avec(|o| o.supprimer_message(&dest, message, true, maintenant_ms()))?;
+        if let Suppression::Faite(Some(p)) = s {
+            let _ = self.api.supprimer_fichier_mp(&p.id).await; // le fichier chiffré disparaît aussi du serveur
+        }
+        Ok(())
+    }
+
+    /// Cherche dans les messages privés déjà déchiffrés sur cet appareil.
+    pub fn chercher_mp(&self, requete: &str, avec: Option<&str>, depuis: i64, limite: u32) -> Res<Vec<MessagePrive>> {
+        let mots: Vec<String> = simplifier(requete).split_whitespace().map(str::to_string).collect();
+        if mots.is_empty() {
+            return Ok(vec![]);
+        }
+        if let Some(a) = avec {
+            id_sur(a)?;
+        }
+        self.stock.avec(|o| o.chercher(&mots, avec, depuis, limite.clamp(1, 200) as usize))
     }
 
     /// Chiffre l'enveloppe pour chaque appareil, écrit l'état sur disque, puis envoie.
@@ -448,6 +624,7 @@ impl Client {
         let moi_id = self.moi.lock().await.id.clone();
         let mon_appareil = id.appareil_id().to_string();
         let mut nouveaux = vec![];
+        let mut supprimes = vec![];
         let mut avertissements = vec![];
         let mut a_acquitter: Vec<String> = vec![];
 
@@ -464,7 +641,8 @@ impl Client {
                     continue;
                 }
                 match self.traiter_recu(&mut id, &moi_id, &m, &mut avertissements).await {
-                    Ok(Some(msg)) => nouveaux.push(msg),
+                    Ok(Some(Recu::Message(msg))) => nouveaux.push(*msg),
+                    Ok(Some(Recu::Suppression { conversation, cible, .. })) => supprimes.push(MessageEfface { conversation, id: cible }),
                     Ok(None) => {}
                     Err(Erreur::Stockage(e)) => return Err(Erreur::Stockage(e)),
                     Err(e) => {
@@ -489,10 +667,10 @@ impl Client {
             // Des clés à usage unique ont pu être consommées par de nouveaux interlocuteurs.
             let _ = self.assurer_cles().await;
         }
-        Ok(ResultatReleve { nouveaux, avertissements })
+        Ok(ResultatReleve { nouveaux, supprimes, avertissements })
     }
 
-    async fn traiter_recu(&self, id: &mut Identite, moi_id: &str, m: &MpRecu, avert: &mut Vec<Avertissement>) -> Res<Option<MessagePrive>> {
+    async fn traiter_recu(&self, id: &mut Identite, moi_id: &str, m: &MpRecu, avert: &mut Vec<Avertissement>) -> Res<Option<Recu>> {
         id_sur(&m.de_utilisateur)?;
         id_sur(&m.de_appareil)?;
         // L'appareil expéditeur : connu, ou on rafraîchit l'annuaire une fois.
@@ -525,12 +703,19 @@ impl Client {
             id.sauver(o)?;
             o.marquer_vu(&m.id, t)?;
             match &verdict {
-                Ok(msg) => o.ajouter_message(msg),
-                Err(_) => Ok(false),
+                Ok(Recu::Message(msg)) => Ok(Effet::Message(o.ajouter_message(msg.as_ref())?)),
+                Ok(Recu::Suppression { conversation, cible, de_moi }) => Ok(Effet::Suppression(o.supprimer_message(conversation, cible, *de_moi, t)?)),
+                Err(_) => Ok(Effet::Rien),
             }
         });
         match ecrit {
-            Ok(nouveau) => verdict.map(|msg| if nouveau { Some(msg) } else { None }),
+            Ok(effet) => match (verdict, effet) {
+                (Err(e), _) => Err(e),
+                (Ok(Recu::Message(msg)), Effet::Message(true)) => Ok(Some(Recu::Message(msg))),
+                // Une suppression n'est annoncée à l'écran que si elle a vraiment effacé quelque chose.
+                (Ok(r @ Recu::Suppression { .. }), Effet::Suppression(Suppression::Faite(_))) => Ok(Some(r)),
+                _ => Ok(None),
+            },
             Err(e) => {
                 // Le disque n'a pas suivi : on repart de ce qui y est réellement écrit.
                 if let Ok(i) = Identite::charger_ou_creer(&self.stock, t) {
@@ -542,7 +727,7 @@ impl Client {
     }
 
     /// Contrôle le contenu d'un message déjà déchiffré : il doit être cohérent avec ce que Olm a authentifié.
-    fn lire_enveloppe(clair: &[u8], moi_id: &str, m: &MpRecu) -> Res<MessagePrive> {
+    fn lire_enveloppe(clair: &[u8], moi_id: &str, m: &MpRecu) -> Res<Recu> {
         let env: Enveloppe = serde_json::from_slice(clair).map_err(|_| Erreur::Chiffrement("contenu du message invalide".into()))?;
         env.verifier()?;
         if env.de != m.de_utilisateur {
@@ -560,7 +745,22 @@ impl Client {
             (m.de_utilisateur.clone(), false)
         };
         id_sur(&conversation)?;
-        Ok(MessagePrive { id: env.id, conversation, de_moi, appareil: m.de_appareil.clone(), cree_le: env.t, texte: env.texte })
+        if let Some(cible) = env.sup {
+            // `de_moi` : c'est moi (sur un autre appareil) qui demande l'effacement. Seul l'auteur du message peut le faire :
+            // la vérification se fait au moment d'effacer, contre ce qui est enregistré.
+            return Ok(Recu::Suppression { conversation, cible, de_moi });
+        }
+        let secret = env.piece;
+        Ok(Recu::Message(Box::new(MessagePrive {
+            id: env.id,
+            conversation,
+            de_moi,
+            appareil: m.de_appareil.clone(),
+            cree_le: env.t,
+            texte: env.texte,
+            piece: secret.as_ref().map(PieceVue::from),
+            secret,
+        })))
     }
 
     // ───────────────────────── Lecture locale ─────────────────────────

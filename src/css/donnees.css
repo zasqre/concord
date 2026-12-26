@@ -126,3 +126,50 @@
   .bandeau-regles, .pieces-jointes { margin-left: 14px; margin-right: 14px; }
   .code-secours { font-size: 17px; }
 }
+
+/* ---------- Messages vocaux : enregistrer ---------- */
+.saisie .joindre.vocal { margin-left: 0; }
+.vocal-barre { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.vocal-barre[hidden] { display: none; }
+.vocal-barre .bouton-rond { flex: none; }
+.saisie.enregistre { padding-left: 6px; border-color: var(--danger); }
+.saisie.enregistre > :not(.vocal-barre) { display: none; }
+.vocal-point { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: pulse-vocal 1s ease-in-out infinite; }
+.vocal-temps { flex: none; min-width: 3.4ch; font-weight: 700; font-variant-numeric: tabular-nums; }
+.vocal-texte { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+@keyframes pulse-vocal { 50% { opacity: 0.25; } }
+.sans-anim .vocal-point { animation: none; }
+@media (prefers-reduced-motion: reduce) { .vocal-point { animation: none; } }
+
+/* ---------- Messages vocaux et sons : écouter ---------- */
+.lecteur {
+  display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: min(100%, 340px); min-width: 0;
+  padding: 6px 14px 6px 6px; border: 1px solid var(--bordure-forte); border-radius: 999px; background: var(--champ);
+}
+.lecteur-bouton {
+  display: grid; place-items: center; flex: none; width: 38px; height: 38px; padding: 0;
+  border: 0; border-radius: 50%; background: var(--accent); color: var(--sur-accent); cursor: pointer;
+  transition: transform 0.1s, background-color 0.15s;
+}
+.lecteur-bouton:active { transform: scale(0.94); }
+.lecteur-bouton:disabled { opacity: 0.6; cursor: default; }
+.lecteur-bouton:focus-visible { outline: 2px solid var(--texte); outline-offset: 2px; }
+.lecteur-bouton .ico { width: 18px; height: 18px; }
+.lecteur-barre { flex: 1; min-width: 56px; height: 28px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.lecteur-barre:disabled { cursor: default; opacity: 0.5; }
+.lecteur-temps { flex: none; min-width: 3.4ch; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--texte-doux); text-align: right; }
+.lecteur-nom { flex: 0 1 12ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.lecteur.joue { border-color: var(--accent); }
+
+/* Curseur du lecteur : fin, aux couleurs du thème, avec la partie écoutée en accent */
+.lecteur-barre { -webkit-appearance: none; appearance: none; background: transparent; --p: 0%; }
+.lecteur-barre::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent) var(--p), var(--bordure-forte) var(--p)); }
+.lecteur-barre::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent) var(--p), var(--bordure-forte) var(--p)); }
+.lecteur-barre::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--fond); border-radius: 50%; background: var(--accent-texte, var(--accent)); box-shadow: 0 0 0 1px var(--accent); }
+.lecteur-barre::-moz-range-thumb { width: 10px; height: 10px; border: 2px solid var(--fond); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.lecteur-barre:focus-visible { outline: 2px solid var(--texte); outline-offset: 3px; border-radius: 4px; }
+html.telephone .lecteur-barre::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -7px; }
+
+/* Fichier : la taille ne passe pas à la ligne, c'est le nom qui raccourcit */
+.piece-fichier .piece-nom, .piece-fichier .nom { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.piece-fichier .taille, .piece-fichier .doux, .piece-fichier .piece-taille { flex: none; white-space: nowrap; }

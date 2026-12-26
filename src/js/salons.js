@@ -24,8 +24,9 @@ function ligneSalonTexte(salon, i, animer) {
   const actif = etat.vue === "communaute" && salon.id === etat.salonId;
   const u = etat.nonLus.get(salon.id);
   const dernier = D.listeDe(salon.id).at(-1);
+  const vu = actif && D.salonSousLesYeux(salon.id); // sélectionné mais caché (écran verrouillé, liste sur téléphone) : un message neuf reste « non lu »
   return el("button", {
-    type: "button", classe: "salon" + (actif ? " actif" : "") + (u && !actif ? " non-lu" : "") + (animer ? " entree" : ""),
+    type: "button", classe: "salon" + (actif ? " actif" : "") + (u && !vu ? " non-lu" : "") + (animer ? " entree" : ""),
     vars: { "--i": i }, "data-id": salon.id,
     "aria-current": actif ? "true" : false,
     "aria-label": `${salon.nom}${u ? ", non lu" : ""}`,
@@ -74,12 +75,26 @@ function ligneSalonVocal(salon, i) {
   );
 }
 
+/** Le bouton « Paramètres » (engrenage) est visible tout de suite pour les administrateurs : pas besoin de deviner le menu. */
+function majBoutonParametres() {
+  const c = D.communauteActuelle();
+  const bp = $("#comm-parametres");
+  const admin = !!c && (D.peut(c.mes_permissions, droitsAdmin) || c.proprietaire_id === etat.moi.id);
+  const n = admin ? nbSignalements(c) : 0;
+  bp.hidden = !admin;
+  $("#comm-parametres-point").hidden = n === 0;
+  const titre = n ? `Paramètres de la communauté (${n} signalement${n > 1 ? "s" : ""})` : "Paramètres de la communauté";
+  bp.title = titre;
+  bp.setAttribute("aria-label", titre);
+}
+
 export function afficherSalons(animer = false) {
   const c = D.communauteActuelle();
   const liste = $("#liste-salons");
   const entete = $("#comm-entete");
   $("#comm-nom").textContent = c ? c.nom : "Aucune communauté";
   entete.disabled = !c;
+  majBoutonParametres();
   if (!c) { liste.replaceChildren(el("p", { classe: "doux liste-vide", texte: "Crée une communauté ou rejoins-en une avec le + à gauche." })); $("#bouton-nouveau-salon").hidden = true; return; }
 
   $("#bouton-nouveau-salon").hidden = !D.peut(c.mes_permissions, PERMS.GERER_SALONS);
@@ -124,6 +139,11 @@ function ouvrirMenu() {
 }
 
 export function initSalons() {
+  D.abonner("signalements", () => majBoutonParametres());
+  $("#comm-parametres").addEventListener("click", () => {
+    const c = D.communauteActuelle();
+    if (c) crochets.ouvrirAdmin(nbSignalements(c) ? "signalements" : "general");
+  });
   $("#comm-entete").addEventListener("click", (e) => {
     e.stopPropagation();
     if ($("#comm-menu").hidden) ouvrirMenu(); else fermerMenu();

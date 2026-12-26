@@ -86,7 +86,7 @@ pub async fn recuperer(State(e): State<E>, Ip(ip): Ip, Corps(req): Corps<Recuper
         tx.execute("DELETE FROM sessions WHERE utilisateur_id = ?1", [&uid])?;
         reponse_auth(tx, &uid, &appareil, &e.cfg, Some(nouveau_code))
     })?;
-    e.hub.fermer_utilisateur(&uid, Some(&empreinte_jeton(&reponse.jeton)), "mot de passe récupéré");
+    e.fermer_utilisateur(&uid, Some(&empreinte_jeton(&reponse.jeton)), "mot de passe récupéré");
     tracing::info!("compte récupéré avec le code de secours");
     Ok(Json(reponse))
 }

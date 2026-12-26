@@ -85,6 +85,8 @@ async fn session(e: E, mut socket: WebSocket, ip: IpAddr) {
         nettoyer(&e, &uid, conn);
         return;
     }
+    // Cette fenêtre reçoit tout de suite la liste exacte de ses appels ouverts (et ceux qu'elle a manqués) : plus d'appel « fantôme ».
+    voix::synchroniser(&e, &uid, conn);
     if premiere {
         e.annoncer_presence(&uid);
     }
@@ -216,6 +218,8 @@ fn nom_commande(c: &CommandeWs) -> &'static str {
         CommandeWs::AppelInviter { .. } => "appel_inviter",
         CommandeWs::AppelRepondre { .. } => "appel_repondre",
         CommandeWs::AppelTerminer { .. } => "appel_terminer",
+        CommandeWs::AppelRejoindre { .. } => "appel_rejoindre",
+        CommandeWs::AppelsSync => "appels_sync",
     }
 }
 
@@ -238,6 +242,7 @@ fn traiter(e: &E, uid: &str, pseudo: &str, conn: u64, cmd: CommandeWs) -> Res<Op
             | CommandeWs::Signal { .. }
             | CommandeWs::AppelInviter { .. }
             | CommandeWs::AppelRepondre { .. }
+            | CommandeWs::AppelRejoindre { .. }
     ) {
         let bot: bool = e.db.avec(|c| Ok(c.query_row("SELECT est_bot FROM utilisateurs WHERE id = ?1", [uid], |r| r.get::<_, i64>(0))? != 0))?;
         if bot {
@@ -284,6 +289,15 @@ fn traiter(e: &E, uid: &str, pseudo: &str, conn: u64, cmd: CommandeWs) -> Res<Op
         }
         CommandeWs::AppelRepondre { appel_id, accepter } => {
             voix::appel_repondre(e, uid, conn, valid::id(&appel_id)?, accepter)?;
+            Ok(None)
+        }
+        CommandeWs::AppelRejoindre { appel_id } => {
+            voix::appel_rejoindre(e, uid, conn, valid::id(&appel_id)?)?;
+            Ok(None)
+        }
+        CommandeWs::AppelsSync => {
+            limite(e, &format!("appels-sync:{uid}"), (60, 60))?;
+            voix::synchroniser(e, uid, conn);
             Ok(None)
         }
         CommandeWs::AppelTerminer { appel_id } => {

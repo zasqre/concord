@@ -297,8 +297,7 @@ export function ajouterMessage(m) {
   if (nouveau && !estMoi(m.auteur_id)) {
     // Pour les notifications de bureau (qui décident elles-mêmes si la fenêtre est devant ou non).
     if (!m.fil_de || m.aussi_dans_salon) notifier("arrivee", { message: m, mention: Boolean(etat.moi && mentionne(m.texte ?? "", etat.moi.pseudo)) });
-    const present = etat.vue === "communaute" && etat.salonId === m.salon_id && !(typeof document !== "undefined" && document.hidden);
-    if (!present) {
+    if (!salonSousLesYeux(m.salon_id)) {
       const u = etat.nonLus.get(m.salon_id) ?? { n: 0, mention: false };
       u.n++;
       if (etat.moi && mentionne(m.texte, etat.moi.pseudo)) u.mention = true;
@@ -367,6 +366,22 @@ export function majReactions(salonId, messageId, reactions) {
 /* ---------- Non lus, frappes ---------- */
 export function marquerLu(salonId) {
   if (etat.nonLus.delete(salonId)) notifier("nonlus", salonId);
+}
+
+/** Le salon est-il vraiment sous les yeux ? Fenêtre au premier plan et, sur téléphone, panneau « conversation » affiché
+ *  (sur la liste, ou écran verrouillé, un message qui arrive n'est pas lu). */
+export function salonSousLesYeux(salonId) {
+  if (etat.vue !== "communaute" || !salonId || etat.salonId !== salonId) return false;
+  if (typeof document === "undefined") return true;
+  if (document.hidden) return false;
+  const tel = typeof matchMedia === "function" && matchMedia("(max-width: 700px)").matches;
+  const panneau = document.getElementById("ecran-chat")?.dataset.panneau ?? "liste";
+  return !(tel && panneau !== "conversation");
+}
+
+/** À appeler quand on revient sur l'appli ou sur la conversation : ce qui est arrivé pendant l'absence est maintenant vu. */
+export function lireSalonAffiche() {
+  if (etat.salonId && salonSousLesYeux(etat.salonId)) marquerLu(etat.salonId);
 }
 
 export function quelquunEcrit(salonId, userId, maintenant = Date.now()) {
@@ -495,6 +510,8 @@ export function appliquerEvenement(evt) {
     case "signal": notifier("signal", d); break;
     case "appel_entrant": retenirPseudo(d.de, d.de_pseudo); notifier("appel-entrant", d); break;
     case "appel_etat": notifier("appel-etat", d); break;
+    case "appels_actifs": notifier("appels-actifs", d); break;
+    case "appel_manque": retenirPseudo(d.de, d.de_pseudo); notifier("appel-manque", d); break;
     case "signalements_maj": {
       const avant = etat.signalements.get(d.communaute_id) ?? 0;
       etat.signalements.set(d.communaute_id, d.ouverts);

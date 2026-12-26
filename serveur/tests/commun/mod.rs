@@ -281,13 +281,15 @@ impl Srv {
 
 pub struct Ws {
     s: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    /// La liste d'appels ouverts que le serveur envoie juste après `Pret`.
+    pub actifs: Option<Evenement>,
 }
 
 impl Ws {
     /// Ouvre la connexion SANS s'authentifier.
     pub async fn ouvrir_nu(srv: &Srv) -> Ws {
         let (s, _) = tokio_tungstenite::connect_async(srv.ws_url.as_str()).await.expect("connexion ws");
-        Ws { s }
+        Ws { s, actifs: None }
     }
 
     /// Ouvre, s'authentifie et attend `Pret`.
@@ -297,6 +299,10 @@ impl Ws {
         match w.recevoir().await {
             Some(Evenement::Pret { utilisateur_id, .. }) => assert_eq!(utilisateur_id, u.id),
             autre => panic!("Pret attendu, reçu {autre:?}"),
+        }
+        match w.recevoir().await {
+            Some(e @ Evenement::AppelsActifs { .. }) => w.actifs = Some(e),
+            autre => panic!("AppelsActifs attendu après Pret, reçu {autre:?}"),
         }
         w
     }

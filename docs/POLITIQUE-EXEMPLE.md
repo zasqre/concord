@@ -23,7 +23,7 @@ Ce serveur est géré par **la personne qui gère ce serveur** (elle n'a pas enc
 | Tes contacts, tes demandes de contact et les invitations à une communauté qu'on t'adresse | Te permettre d'écrire à des personnes et de rejoindre des communautés | Contacts : jusqu'à ce que l'un de vous les retire. Demandes et invitations non traitées : 30 jours |
 | Les bots que tu crées dans une communauté (nom, description, date) | Faire fonctionner ces comptes automatiques | Jusqu'à ce que tu ou un administrateur les supprimiez |
 | Tes messages dans les salons, tes réactions, tes fichiers | Faire fonctionner les discussions | Jusqu'à ce que toi ou un modérateur les supprimiez, ou que la communauté soit supprimée |
-| Tes messages privés, chiffrés de bout en bout : le serveur ne garde que des données illisibles | Les livrer à ton correspondant | Effacés du serveur dès que l'appareil destinataire les a reçus, et au plus tard après 90 jours |
+| Tes messages privés (y compris fichiers, images et messages vocaux), chiffrés de bout en bout : le serveur ne garde que des données illisibles | Les livrer à ton correspondant | Effacés du serveur dès que l'appareil destinataire les a reçus, et au plus tard après 90 jours |
 | Les clés **publiques** de tes appareils | Permettre le chiffrement des messages privés | Tant que l'appareil est enregistré |
 | Tes sessions : nom de l'appareil, dates, empreinte du jeton | Te garder connecté | Jusqu'à ta déconnexion, ou 30 jours sans t'en servir |
 | Le journal de modération d'une communauté : qui a fait quoi (rôles, exclusions, suppressions de messages…) | Sécurité et modération | 365 jours |

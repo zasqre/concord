@@ -57,7 +57,7 @@ export function ameliorer(select) {
 
   const rafraichir = () => {
     texte.textContent = libelleDe(select);
-    texte.classList.toggle("vide", !select.value);
+    texte.classList.toggle("sel-vide", !select.value);
     bouton.disabled = select.disabled;
     const etiquette = etiquetteDe(select);
     if (etiquette) bouton.setAttribute("aria-label", `${etiquette} : ${libelleDe(select)}`);
