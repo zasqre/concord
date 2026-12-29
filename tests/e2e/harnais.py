@@ -39,6 +39,7 @@ class Monde:
                    CONCORD_INSCRIPTION=inscription)
         env["CONCORD_COMMUNAUTE_OFFICIELLE"] = "non"  # les essais partent d'un serveur vide ; extra_env peut la remettre à « oui »
         env.update(extra_env or {})
+        self.env_serveur = env
         self.log_serveur = open(os.path.join(self.dossier, "serveur.log"), "w")
         self.srv = subprocess.Popen([SERVEUR], env=env, stdout=self.log_serveur, stderr=subprocess.STDOUT, text=True)
         self.procs.append(self.srv)
@@ -97,6 +98,17 @@ class Monde:
 
     def page(self, nom):
         return self.pages[nom]
+
+    def couper_serveur(self):
+        """Le serveur s'arrête (les personnes restent connectées dans leur appli, mais plus rien ne répond)."""
+        self.srv.send_signal(signal.SIGTERM)
+        self.srv.wait(timeout=15)
+
+    def rallumer_serveur(self):
+        """Le même serveur, avec les mêmes données et le même port."""
+        self.srv = subprocess.Popen([SERVEUR], env=self.env_serveur, stdout=self.log_serveur, stderr=subprocess.STDOUT, text=True)
+        self.procs.append(self.srv)
+        attendre_http(self.adresse + "/api/v1/info")
 
     def arreter(self):
         try:

@@ -476,7 +476,7 @@ async fn enveloppes_truquees_refusees() {
     let mallory = m.inscrire("mallory", &pm).await;
     m.rapprocher(&alice, &[&bob, &carol, &mallory]).await;
     let (ida, idb, idc, idm) = (alice.moi().await.id, bob.moi().await.id, carol.moi().await.id, mallory.moi().await.id);
-    let env = |de: &str, a: &str, id: &str| Enveloppe { v: 1, id: id.into(), de: de.into(), a: a.into(), texte: "contenu".into(), t: 1, piece: None, sup: None };
+    let env = |de: &str, a: &str, id: &str| Enveloppe { v: 1, id: id.into(), de: de.into(), a: a.into(), texte: "contenu".into(), t: 1, piece: None, sup: None, ttl: None };
 
     // Mallory écrit à Bob en se faisant passer pour Alice.
     mallory.envoyer_enveloppe_truquee(&idb, &env(&ida, &idb, "usurpe-00000001")).await.unwrap();
@@ -716,4 +716,97 @@ async fn chercher_dans_les_messages_prives() {
     assert!(alice.chercher_mp("   ", None, 0, 50).unwrap().is_empty());
     // Rien d'une autre personne : Bob ne voit que ses propres conversations.
     assert_eq!(bob.chercher_mp("billets", None, 0, 50).unwrap().len(), 1);
+}
+
+// ───────────────────────────── Messages éphémères ─────────────────────────────
+
+#[tokio::test]
+async fn messages_ephemeres_effaces_des_deux_cotes() {
+    let m = demarrer().await;
+    let (pa, pb) = (Poste::nouveau(), Poste::nouveau());
+    let alice = m.inscrire("alice", &pa).await;
+    let bob = m.inscrire("bobby", &pb).await;
+    m.rapprocher(&alice, &[&bob]).await;
+    let (ida, idb) = (alice.moi().await.id, bob.moi().await.id);
+    let maintenant = concord_coeur::client::maintenant_ms();
+
+    // Durées refusées : trop court, trop long.
+    for ttl in [0u32, 59, 30 * 86_400 + 1] {
+        let e = alice.envoyer_mp_ttl(&idb, "non", Some(ttl)).await.unwrap_err();
+        assert!(e.to_string().contains("1 minute"), "{ttl}");
+    }
+
+    // Un message normal, un éphémère de 1 h, un éphémère avec fichier de 2 min.
+    alice.envoyer_mp(&idb, "reste pour toujours").await.unwrap();
+    let (court, _) = alice.envoyer_mp_ttl(&idb, "disparaît dans une heure", Some(3600)).await.unwrap();
+    assert!(court.expire_le.is_some_and(|e| e >= maintenant + 3_599_000 && e <= maintenant + 3_700_000));
+    let (avec_fichier, _) = alice
+        .envoyer_mp_fichier_ttl(&idb, "", fichier("secret.png", "image/png", png()), Some(120))
+        .await
+        .unwrap();
+    assert!(avec_fichier.expire_le.is_some());
+    assert_eq!(nb_fichiers(&m), 1);
+
+    // Bob reçoit tout, avec la même échéance : elle voyage dans le message chiffré.
+    let r = bob.relever_mp().await.unwrap();
+    assert!(r.avertissements.is_empty(), "{:?}", r.avertissements);
+    assert_eq!(r.nouveaux.len(), 3);
+    let recu = |t: &str| r.nouveaux.iter().find(|x| x.texte == t).unwrap().clone();
+    assert!(recu("reste pour toujours").expire_le.is_none());
+    let heure = recu("disparaît dans une heure").expire_le.unwrap();
+    assert!((heure - court.expire_le.unwrap()).abs() < 5_000, "même échéance des deux côtés");
+    assert_eq!(bob.conversation(&ida, 50).unwrap().len(), 3);
+    // La page voit l'échéance mais jamais la clé du fichier.
+    let json = serde_json::to_string(&bob.conversation(&ida, 50).unwrap()).unwrap();
+    assert!(json.contains("expire_le") && !json.contains("\"cle\""));
+
+    // Rien n'est échu tout de suite.
+    assert!(alice.purger_ephemeres().await.unwrap().is_empty());
+    assert!(bob.purger_ephemeres().await.unwrap().is_empty());
+
+    // Trois minutes plus tard : le fichier de 2 min part chez les deux (et du serveur) ; l'éphémère d'une heure reste.
+    let plus_tard = maintenant + 3 * 60_000;
+    let efface_a = alice.purger_ephemeres_a(plus_tard).await.unwrap();
+    let efface_b = bob.purger_ephemeres_a(plus_tard).await.unwrap();
+    assert_eq!(efface_a.len(), 1);
+    assert_eq!(efface_b.len(), 1);
+    assert_eq!(efface_a[0].id, avec_fichier.id);
+    assert_eq!(nb_fichiers(&m), 0, "le fichier chiffré est retiré du serveur");
+    assert_eq!(bob.conversation(&ida, 50).unwrap().len(), 2);
+    assert_eq!(alice.conversation(&idb, 50).unwrap().len(), 2);
+
+    // Une heure et demie plus tard : tout ce qui est éphémère est parti ; le message normal reste.
+    let tard = maintenant + 90 * 60_000;
+    assert_eq!(alice.purger_ephemeres_a(tard).await.unwrap().len(), 1);
+    assert_eq!(bob.purger_ephemeres_a(tard).await.unwrap().len(), 1);
+    for (c, autre) in [(&alice, &idb), (&bob, &ida)] {
+        let h = c.conversation(autre, 50).unwrap();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].texte, "reste pour toujours");
+        assert!(c.chercher_mp("heure", None, 0, 20).unwrap().is_empty(), "plus rien à chercher");
+    }
+    // Idempotent.
+    assert!(alice.purger_ephemeres_a(tard).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn un_message_deja_echu_a_l_arrivee_n_est_pas_garde() {
+    let m = demarrer().await;
+    let (pa, pb) = (Poste::nouveau(), Poste::nouveau());
+    let alice = m.inscrire("alice", &pa).await;
+    let bob = m.inscrire("bobby", &pb).await;
+    m.rapprocher(&alice, &[&bob]).await;
+    let (ida, idb) = (alice.moi().await.id, bob.moi().await.id);
+    // Une enveloppe « envoyée » il y a 2 jours avec 1 h de vie : bob ne doit rien en garder.
+    let ancien = concord_coeur::client::maintenant_ms() - 2 * 86_400_000;
+    let env = concord_coeur::e2e::Enveloppe { v: 1, id: "ancien-0001-abcd".into(), de: ida.clone(), a: idb.clone(), texte: "trop tard".into(), t: ancien, piece: None, sup: None, ttl: Some(3600) };
+    alice.envoyer_enveloppe_truquee(&idb, &env).await.unwrap();
+    let r = bob.relever_mp().await.unwrap();
+    assert!(r.nouveaux.is_empty(), "{:?}", r.nouveaux);
+    assert!(bob.conversation(&ida, 50).unwrap().is_empty());
+    // Une suppression ne peut pas porter de durée de vie ; une durée hors limites est refusée.
+    let mauvaise = concord_coeur::e2e::Enveloppe { sup: Some("autre-0001-abcd".into()), texte: String::new(), ttl: Some(3600), ..env.clone() };
+    assert!(mauvaise.verifier().is_err());
+    assert!(concord_coeur::e2e::Enveloppe { ttl: Some(5), ..env.clone() }.verifier().is_err());
+    assert!(concord_coeur::e2e::Enveloppe { ttl: Some(3600), ..env }.verifier().is_ok());
 }

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="css/serveur.css">
   <link rel="stylesheet" href="css/donnees.css">
   <link rel="stylesheet" href="css/social.css">
+  <link rel="stylesheet" href="css/v05.css">
   <link rel="stylesheet" href="css/animations.css">
   <link rel="stylesheet" href="css/telephone.css">
 </head>
@@ -266,9 +267,18 @@
           <button type="button" class="bouton petit" id="bandeau-regles-bouton">Lire les règles</button>
         </div>
 
+        <div id="bandeau-sortie" class="bandeau-sortie" hidden role="status">
+          <span class="ico" data-icone="horloge"></span>
+          <span id="bandeau-sortie-texte"></span>
+          <button type="button" class="bouton petit secondaire" id="bandeau-sortie-bouton">Voir</button>
+        </div>
+
         <div id="pieces-jointes" class="pieces-jointes" hidden aria-label="Fichiers à envoyer"></div>
 
         <form id="form-message" class="saisie" autocomplete="off">
+          <button type="button" id="bouton-plus" class="joindre" aria-label="Plus d'actions" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-plus" title="Sondage, envoyer plus tard…">
+            <span class="ico" data-icone="plus"></span>
+          </button>
           <button type="button" id="bouton-joindre" class="joindre" aria-label="Joindre un fichier" title="Joindre un fichier">
             <span class="ico" data-icone="trombone"></span>
           </button>
@@ -341,6 +351,9 @@
           </button>
           <button type="button" role="tab" class="onglet" id="onglet-donnees" data-page="donnees" aria-controls="page-donnees" aria-selected="false" tabindex="-1">
             <span class="ico" data-icone="bouclier"></span><span>Mes données</span>
+          </button>
+          <button type="button" role="tab" class="onglet" id="onglet-securite" data-page="securite" aria-controls="page-securite" aria-selected="false" tabindex="-1">
+            <span class="ico" data-icone="cadenas"></span><span>Sécurité</span>
           </button>
           <button type="button" role="tab" class="onglet" id="onglet-apparence" data-page="apparence" aria-controls="page-apparence" aria-selected="false" tabindex="-1">
             <span class="ico" data-icone="palette"></span><span>Apparence</span>
@@ -425,6 +438,12 @@
             <p class="doux">Ton compte, tes sessions et tes clés sont effacés du serveur, tout de suite. Pense à télécharger tes données avant : c'est définitif.</p>
             <button type="button" class="bouton secondaire danger petit" id="bouton-suppression">Supprimer mon compte…</button>
           </section>
+        </section>
+
+        <!-- Sécurité : verrou de l'appli, code de sécurité des conversations -->
+        <section class="reglages-page" id="page-securite" role="tabpanel" aria-labelledby="onglet-securite" hidden>
+          <h3 class="page-titre">Sécurité</h3>
+          <div id="securite-contenu"></div>
         </section>
 
         <!-- Apparence -->

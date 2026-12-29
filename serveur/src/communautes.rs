@@ -61,7 +61,7 @@ pub(crate) fn notifier_communaute(e: &E, comm: &str) {
 ///   modérateur nouvellement nommé ne verrait pas le bouton « Supprimer ») ;
 /// - les salons qui viennent de lui devenir visibles ;
 /// - une suppression pour ceux qu'il ne voit plus (ils disparaissent de sa liste).
-fn notifier_droits(e: &E, comm: &str) {
+pub(crate) fn notifier_droits(e: &E, comm: &str) {
     notifier_communaute(e, comm);
     crate::voix::revalider_communaute(e, comm);
     let Ok(dest) = e.en_ligne_dans(comm) else { return };
@@ -296,6 +296,10 @@ pub async fn transferer(
         }
         permissions::info_membre(tx, &id, &nouveau)?
             .ok_or_else(|| Erreur::invalide("Cette personne n'est pas membre de la communauté."))?;
+        let est_bot: i64 = tx.query_row("SELECT est_bot FROM utilisateurs WHERE id = ?1", [&nouveau], |r| r.get(0))?;
+        if est_bot != 0 {
+            return Err(Erreur::invalide("Un bot ne peut pas être propriétaire d'une communauté."));
+        }
         let possedees: u32 = tx.query_row(
             "SELECT COUNT(*) FROM communautes WHERE proprietaire_id = ?1",
             [&nouveau],
@@ -1190,6 +1194,7 @@ pub async fn rejoindre(
     })?;
     if nouveau {
         notifier_membre(&e, &comm, &auth.id);
+        crate::bots_integres::bienvenue(&e, &comm, &auth.id);
     }
     Ok(Json(detail))
 }

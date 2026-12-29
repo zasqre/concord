@@ -222,11 +222,14 @@ pub struct MessagePrive {
     /// Le fichier joint avec sa clé : sert au cœur, ne part JAMAIS vers la page.
     #[serde(skip)]
     pub secret: Option<PieceMp>,
+    /// Message éphémère : l'heure (en ms) à laquelle il s'efface, chez moi comme chez l'autre personne.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expire_le: Option<i64>,
 }
 
 impl MessagePrive {
     pub fn texte_seul(id: &str, conversation: &str, de_moi: bool, appareil: &str, cree_le: i64, texte: &str) -> MessagePrive {
-        MessagePrive { id: id.into(), conversation: conversation.into(), de_moi, appareil: appareil.into(), cree_le, texte: texte.into(), piece: None, secret: None }
+        MessagePrive { id: id.into(), conversation: conversation.into(), de_moi, appareil: appareil.into(), cree_le, texte: texte.into(), piece: None, secret: None, expire_le: None }
     }
 }
 
@@ -288,6 +291,12 @@ CREATE TABLE IF NOT EXISTS mp_fichiers_locaux (
     conversation TEXT NOT NULL, id TEXT NOT NULL, donnees BLOB NOT NULL,
     PRIMARY KEY (conversation, id)
 ) STRICT;
+-- Messages éphémères : l'heure à laquelle chacun s'efface.
+CREATE TABLE IF NOT EXISTS mp_ephemeres (
+    conversation TEXT NOT NULL, id TEXT NOT NULL, expire_le INTEGER NOT NULL,
+    PRIMARY KEY (conversation, id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS mp_ephemeres_echeance ON mp_ephemeres (expire_le);
 -- Messages effacés dont on se souvient quelque temps, pour qu'un doublon tardif ne les ressuscite pas.
 CREATE TABLE IF NOT EXISTS mp_supprimes (
     conversation TEXT NOT NULL, id TEXT NOT NULL, de_moi INTEGER NOT NULL, le INTEGER NOT NULL,
@@ -305,6 +314,9 @@ pub struct Ops<'a> {
     c: &'a Connection,
     cle: &'a [u8; 32],
 }
+
+/// Une ligne de `mp_messages` (avec sa pièce jointe et son échéance) : conversation, id, de moi ?, appareil, date, corps scellé, pièce scellée, échéance.
+type LigneMessage = (String, String, i64, String, i64, Vec<u8>, Option<Vec<u8>>, Option<i64>);
 
 impl Stockage {
     /// `chemin = None` : base en mémoire (tests).
@@ -488,6 +500,9 @@ impl Ops<'_> {
                 let sp = sceller(self.cle, &format!("mp-piece|{}|{}", m.conversation, m.id), &json)?;
                 self.c.execute("INSERT OR REPLACE INTO mp_pieces (conversation, id, piece) VALUES (?1,?2,?3)", params![m.conversation, m.id, sp])?;
             }
+            if let Some(e) = m.expire_le {
+                self.c.execute("INSERT OR REPLACE INTO mp_ephemeres (conversation, id, expire_le) VALUES (?1,?2,?3)", params![m.conversation, m.id, e])?;
+            }
         }
         Ok(n == 1)
     }
@@ -502,7 +517,7 @@ impl Ops<'_> {
             Some(auteur) if (auteur != 0) != de_moi => Ok(Suppression::Refusee),
             Some(_) => {
                 let piece = self.piece_de(conversation, id)?;
-                for t in ["mp_messages", "mp_pieces", "mp_fichiers_locaux"] {
+                for t in ["mp_messages", "mp_pieces", "mp_fichiers_locaux", "mp_ephemeres"] {
                     self.c.execute(&format!("DELETE FROM {t} WHERE conversation = ?1 AND id = ?2"), params![conversation, id])?;
                 }
                 self.c.execute(
@@ -574,9 +589,10 @@ impl Ops<'_> {
 
     fn lire_conversation(&self, peer: &str, limite: i64) -> Res<Vec<MessagePrive>> {
         let mut st = self.c.prepare_cached(
-            "SELECT m.id, m.de_moi, m.appareil, m.cree_le, m.corps, p.piece FROM
+            "SELECT m.id, m.de_moi, m.appareil, m.cree_le, m.corps, p.piece, e.expire_le FROM
                (SELECT * FROM mp_messages WHERE conversation = ?1 ORDER BY cree_le DESC, id DESC LIMIT ?2) m
              LEFT JOIN mp_pieces p ON p.conversation = m.conversation AND p.id = m.id
+             LEFT JOIN mp_ephemeres e ON e.conversation = m.conversation AND e.id = m.id
              ORDER BY m.cree_le, m.id",
         )?;
         let lignes = st
@@ -588,20 +604,24 @@ impl Ops<'_> {
                     r.get::<_, i64>(3)?,
                     r.get::<_, Vec<u8>>(4)?,
                     r.get::<_, Option<Vec<u8>>>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        lignes.into_iter().map(|(id, moi, appareil, cree_le, corps, piece)| self.message_depuis(peer, id, moi != 0, appareil, cree_le, &corps, piece.as_deref())).collect()
+        lignes
+            .into_iter()
+            .map(|(id, moi, appareil, cree_le, corps, piece, expire)| self.message_depuis(peer, id, moi != 0, appareil, cree_le, &corps, piece.as_deref(), expire))
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn message_depuis(&self, peer: &str, id: String, de_moi: bool, appareil: String, cree_le: i64, corps: &[u8], piece: Option<&[u8]>) -> Res<MessagePrive> {
+    fn message_depuis(&self, peer: &str, id: String, de_moi: bool, appareil: String, cree_le: i64, corps: &[u8], piece: Option<&[u8]>, expire_le: Option<i64>) -> Res<MessagePrive> {
         let texte = String::from_utf8(ouvrir_scelle(self.cle, &format!("mp|{peer}|{id}"), corps)?)
             .map_err(|_| Erreur::Stockage("message illisible".into()))?;
         let secret: Option<PieceMp> = piece
             .map(|b| -> Res<PieceMp> { Ok(serde_json::from_slice(&ouvrir_scelle(self.cle, &format!("mp-piece|{peer}|{id}"), b)?)?) })
             .transpose()?;
-        Ok(MessagePrive { id, conversation: peer.to_string(), de_moi, appareil, cree_le, texte, piece: secret.as_ref().map(PieceVue::from), secret })
+        Ok(MessagePrive { id, conversation: peer.to_string(), de_moi, appareil, cree_le, texte, piece: secret.as_ref().map(PieceVue::from), secret, expire_le })
     }
 
     /// Cherche dans tous les messages privés (ou dans ceux d'une seule conversation), du plus récent au plus ancien.
@@ -609,17 +629,18 @@ impl Ops<'_> {
     /// fichier joint compte aussi. Les messages sont déchiffrés un par un : rien n'est jamais écrit en clair.
     pub fn chercher(&self, mots: &[String], avec: Option<&str>, depuis: i64, limite: usize) -> Res<Vec<MessagePrive>> {
         let mut st = self.c.prepare_cached(
-            "SELECT m.conversation, m.id, m.de_moi, m.appareil, m.cree_le, m.corps, p.piece
+            "SELECT m.conversation, m.id, m.de_moi, m.appareil, m.cree_le, m.corps, p.piece, e.expire_le
              FROM mp_messages m LEFT JOIN mp_pieces p ON p.conversation = m.conversation AND p.id = m.id
+             LEFT JOIN mp_ephemeres e ON e.conversation = m.conversation AND e.id = m.id
              WHERE (?1 IS NULL OR m.conversation = ?1) AND m.cree_le >= ?2
              ORDER BY m.cree_le DESC, m.id DESC",
         )?;
         let mut lignes = st.query(params![avec, depuis])?;
         let mut trouves = vec![];
         while let Some(r) = lignes.next()? {
-            let (conv, id, moi, appareil, cree_le, corps, piece): (String, String, i64, String, i64, Vec<u8>, Option<Vec<u8>>) =
-                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?);
-            let m = self.message_depuis(&conv, id, moi != 0, appareil, cree_le, &corps, piece.as_deref())?;
+            let ligne: LigneMessage = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?);
+            let (conv, id, moi, appareil, cree_le, corps, piece, expire) = ligne;
+            let m = self.message_depuis(&conv, id, moi != 0, appareil, cree_le, &corps, piece.as_deref(), expire)?;
             let meule = simplifier(&format!("{} {}", m.texte, m.piece.as_ref().map(|p| p.nom.as_str()).unwrap_or("")));
             if mots.iter().all(|mot| meule.contains(mot.as_str())) {
                 trouves.push(m);
@@ -629,6 +650,28 @@ impl Ops<'_> {
             }
         }
         Ok(trouves)
+    }
+
+    /// Efface les messages éphémères arrivés à échéance. Renvoie ce qui a été effacé (avec le fichier joint, à retirer du serveur).
+    pub fn purger_expires(&self, maintenant: i64) -> Res<Vec<(String, String, Option<PieceMp>)>> {
+        let mut st = self.c.prepare_cached("SELECT conversation, id FROM mp_ephemeres WHERE expire_le <= ?1 ORDER BY expire_le LIMIT 500")?;
+        let dus = st.query_map([maintenant], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        drop(st);
+        let mut faits = vec![];
+        for (conv, id) in dus {
+            match self.message_de_moi(&conv, &id)? {
+                Some(de_moi) => {
+                    if let Suppression::Faite(piece) = self.supprimer_message(&conv, &id, de_moi, maintenant)? {
+                        faits.push((conv, id, piece));
+                    }
+                }
+                // Plus de message : il ne reste que sa ligne d'échéance.
+                None => {
+                    self.c.execute("DELETE FROM mp_ephemeres WHERE conversation = ?1 AND id = ?2", params![conv, id])?;
+                }
+            }
+        }
+        Ok(faits)
     }
 
     pub fn conversations(&self) -> Res<Vec<String>> {

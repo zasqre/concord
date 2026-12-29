@@ -411,6 +411,20 @@ pub fn completer(c: &Connection, cle: &CleServeur, lignes: Vec<LigneMessage>) ->
             fichiers.entry(mid).or_default().push(f);
         }
     }
+    // Sondages (rares : un message sur mille, on lit chacun à part une fois repérés)
+    let mut sondages: HashMap<String, Sondage> = HashMap::new();
+    {
+        let mut st = c.prepare(&format!(
+            "SELECT message_id, id FROM sondages WHERE message_id IN ({})",
+            marques(ids.len())
+        ))?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(ids.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (mid, sid) in rows {
+            sondages.insert(mid, sondage(c, &sid)?);
+        }
+    }
     // Nombre de réponses dans le fil de chaque message
     let mut fils: HashMap<String, u32> = HashMap::new();
     {
@@ -444,6 +458,7 @@ pub fn completer(c: &Connection, cle: &CleServeur, lignes: Vec<LigneMessage>) ->
         res.push(Message {
             reactions: reactions.remove(&l.id).unwrap_or_default(),
             fichiers: fichiers.remove(&l.id).unwrap_or_default(),
+            sondage: sondages.remove(&l.id),
             nb_reponses_fil: fils.get(&l.id).copied().unwrap_or(0),
             id: l.id,
             salon_id: l.salon_id,
@@ -460,6 +475,33 @@ pub fn completer(c: &Connection, cle: &CleServeur, lignes: Vec<LigneMessage>) ->
         });
     }
     Ok(res)
+}
+
+/// Un sondage avec ses choix et ceux qui ont voté pour chacun.
+pub fn sondage(c: &Connection, sondage_id: &str) -> Res<Sondage> {
+    let (question, multiple, ferme_le, clos): (String, i64, Option<i64>, i64) = c
+        .query_row("SELECT question, multiple, ferme_le, clos FROM sondages WHERE id = ?1", [sondage_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .map_err(|_| Erreur::introuvable())?;
+    let mut options: Vec<OptionSondage> = vec![];
+    {
+        let mut st = c.prepare_cached("SELECT id, texte FROM sondage_options WHERE sondage_id = ?1 ORDER BY position")?;
+        let rows = st.query_map([sondage_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        for (id, texte) in rows {
+            options.push(OptionSondage { id, texte, votants: vec![] });
+        }
+    }
+    {
+        let mut st = c.prepare_cached("SELECT option_id, utilisateur_id FROM sondage_votes WHERE sondage_id = ?1 ORDER BY cree_le, rowid")?;
+        let rows = st.query_map([sondage_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        for (oid, uid) in rows {
+            if let Some(o) = options.iter_mut().find(|o| o.id == oid) {
+                o.votants.push(uid);
+            }
+        }
+    }
+    Ok(Sondage { id: sondage_id.to_string(), question, multiple: multiple != 0, options, ferme_le, clos: clos != 0 })
 }
 
 pub fn message(c: &Connection, cle: &CleServeur, id: &str) -> Res<Option<Message>> {

@@ -46,7 +46,7 @@ function programmer(cle, info) {
   const minuteur = setTimeout(() => {
     const { info: i, nombre } = enAttente.get(cle);
     enAttente.delete(cle);
-    const { titre, corps } = texteBulle({ ...i, nombre, apercu: prefs.notifs.apercu });
+    const { titre, corps } = texteBulle({ ...i, nombre, apercu: prefs.notifs.apercu && !etat.verrouille });
     montrer(titre, corps);
   }, DELAI_REGROUPER_MS);
   enAttente.set(cle, { info, nombre: 1, minuteur });

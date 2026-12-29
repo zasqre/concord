@@ -8,6 +8,7 @@ pub mod commandes;
 pub mod e2e;
 pub mod erreur;
 pub mod export;
+pub mod lien_bot;
 pub mod stockage;
 pub mod ws;
 

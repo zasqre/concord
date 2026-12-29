@@ -29,10 +29,10 @@ Le « serveur » (backend Rust) est le programme qui héberge tout.
 | Dossier | Rôle | Tests |
 |---|---|---|
 | `protocole/` | **Le contrat** : les mêmes types Rust sont utilisés par le serveur et le cœur. Si l'un change, l'autre ne compile plus : pas de décalage silencieux. Contient aussi les limites (pseudo 3–24, mot de passe 10–128, message 4000 caractères…) et les droits (un bit par permission). | 5 |
-| `serveur/` | Le serveur : axum, SQLite, Argon2id, XChaCha20‑Poly1305. Comptes, communautés, messages, fichiers, signalements, RGPD (politique, export, suppression), code de secours, sauvegardes, contacts, invitations adressées, images, bots, communauté officielle. | 142 |
-| `coeur/` | Le client sans interface : parle au serveur, chiffre les MP (Olm), garde clés et historique dans un stockage chiffré. Se comporte pareil sous Tauri et dans les tests. | 62 |
+| `serveur/` | Le serveur : axum, SQLite, Argon2id, XChaCha20‑Poly1305. Comptes, communautés, messages, fichiers, signalements, RGPD (politique, export, suppression), code de secours, sauvegardes, contacts, invitations adressées, images, bots, communauté officielle, sondages, événements, import de bots. | 165 |
+| `coeur/` | Le client sans interface : parle au serveur, chiffre les MP (Olm), garde clés et historique dans un stockage chiffré. Se comporte pareil sous Tauri et dans les tests. | 76 |
 | `src-tauri/` | La fine couche qui branche le cœur sur la fenêtre (une commande `concord` + des événements) et les mises à jour signées. | compile + clippy |
-| `src/` | L'interface. Elle ne voit **jamais** le jeton de session : le cœur le garde. | 32 (données, notifications) + 9 scénarios de bout en bout |
+| `src/` | L'interface. Elle ne voit **jamais** le jeton de session : le cœur le garde. | 32 (données, notifications) + 20 scénarios de bout en bout |
 
 Il n'y a pas de « workspace » Cargo : chaque dossier est un projet indépendant (le serveur doit
 pouvoir se compiler seul sur le Raspberry Pi, sans Tauri).
@@ -100,6 +100,23 @@ les droits d'un salon). Les rôles se créent à volonté, à partir de modèles
   faire semblant. La vraie solution (capture native avec ScreenCaptureKit côté Rust) est dans
   IDEES.md. Les tests de bout en bout le vérifient sous Chrome, pas sous WKWebView.
 
+## Ajouts de la 0.5.0 : où est quoi
+
+| Fonction | Où | Comment ça marche |
+|---|---|---|
+| Importer un bot | `serveur/src/bots_import.rs`, `coeur/src/lien_bot.rs`, `src/js/bots.js` | Manifeste JSON (`concord-bot/1`, 8 Ko) → analyse du serveur (rien n'est exécuté) → approbation d'une personne → plafond de droits. Le lien est téléchargé **par le cœur sur l'ordinateur de la personne**, avec garde-fous réseau. Voir `docs/BOTS.md`. |
+| Bots intégrés | `serveur/src/bots_integres.rs` | « Bienvenue » et « Rappels » vivent dans le serveur (pas de jeton), exécutés par la tâche de fond `taches::passage` (toutes les 5 s). |
+| Sondages, événements, messages programmés, emojis, rôles automatiques, accueil, statistiques | `serveur/src/{sondages,evenements,programmes,emojis,regles_roles,stats}.rs`, `src/js/{sondages,evenements,emojis,communaute-plus,admin}.js` | Schéma de base **v5** (migration automatique au démarrage). Événements WebSocket : `sondage_maj`, `evenements_maj`, `evenement_rappel`, `bots_maj`. `CONCORD_RAPPEL_EVENEMENT_MS` règle l'avance du rappel d'événement (15 min par défaut). |
+| Petites données locales | `src/js/local.js`, `perso.js`, commandes `ui_lire` / `ui_ecrire` du cœur | Brouillons, messages privés programmés, épingles, durées éphémères, verrou, file d'envoi : un seul magasin **scellé** par compte (clé dans le Trousseau). On les garde en mémoire et on écrit 0,6 s plus tard. |
+| Messages privés éphémères | `coeur/src/{stockage,commandes}.rs`, `src/js/{mp,messages-plus}.js` | L'échéance est rangée avec le message ; une tâche du cœur efface ce qui est échu toutes les 15 s, des deux côtés. |
+| Verrou de l'appli | `src/js/verrou.js` | PBKDF2‑SHA256 (WebCrypto), voile `#verrou` qui rend `#app` inerte, drapeau non secret dans `localStorage` pour couvrir l'écran avant la relecture des données. |
+| Appel enregistré | `src/js/{appel,enregistrement}.js`, commande `enregistrer_local` du cœur | Demande/accord/refus/arrêt dans le **signal** de l'appel (`enreg`) ; `MediaRecorder` sur le micro + le son reçu mélangés ; le cœur écrit le fichier dans Téléchargements sans écraser (200 Mo au plus). |
+| Écrire sans réseau | `src/js/sortie.js` | `envoyerOuGarder` attrape l'erreur de **genre « reseau »**, range le texte dans `ui_file_envoi`, et `envoyerLaFile` l'envoie dans l'ordre au retour de la connexion (événements `connexion` et `online`, plus un essai toutes les 15 s). Pour un salon, le `nonce` du message est conservé : le serveur ignore un doublon (`messages_doublon`). |
+| Export d'une conversation | `src/js/messages-plus.js` (`texteExport`), commande `mp_toutes` du cœur | Texte brut, écrit dans Téléchargements. |
+| Statut « Joue à… » | `src/js/profil.js` | Simple phrase toute faite écrite dans `statut_texte` (60 caractères) ; Concord ne détecte jamais à quoi on joue. |
+
+La couche réseau du cœur distingue les erreurs de connexion (`genre: "reseau"`) des refus du serveur (`genre: "serveur"`, avec statut et code) : c'est ce qui permet de garder un message **seulement** quand la connexion est vraiment coupée.
+
 ## Sur téléphone (iPhone)
 
 * **Même moteur** : le cœur Rust (`coeur/`) est partagé ; sur iOS, la clé locale va dans le **Trousseau** (`keyring`, `apple-native`)
@@ -113,17 +130,17 @@ les droits d'un salon). Les rôles se créent à volonté, à partir de modèles
   `telephone.css` s'occupe des marges de l'encoche et de la barre d'accueil (`env(safe-area-inset-*)`), du clavier
   (`visualViewport`), des fenêtres qui montent du bas, des zones à toucher (44 px) et du balayage depuis le bord gauche.
   `plateforme.js` reconnaît iPhone/Mac/tactile (l'agent d'un iPhone contient « like Mac OS X »).
-* **Pas de partage d'écran** sur iPhone (`getDisplayMedia` n'existe pas dans WKWebView) : le bouton est caché.
+* **Pas de partage d'écran** sur iPhone (`getDisplayMedia` n'existe pas dans WKWebView) : le bouton reste visible, grisé, et dit pourquoi.
 * **Vérification** : `tests/e2e/essai_telephone.py` (64 contrôles) joue le scénario à 402 × 874 avec un écran tactile et des
   marges d'encoche simulées. **Pas essayé sur un vrai iPhone** : voir `docs/IPHONE.md`.
 
 ## Comment on a vérifié
 
-* **Tests Rust** : serveur (79), cœur (54), protocole (5). `cargo clippy -D warnings` sur les quatre projets.
+* **Tests Rust** : serveur (165), cœur (76), protocole (5). `cargo clippy -D warnings` sur les quatre projets.
 * **`cargo audit`** : aucune vulnérabilité connue dans les quatre projets au moment de la livraison.
 * **Tests de bout en bout** (`tests/e2e/`, Python + Playwright) : un **vrai serveur compilé**, le **vrai cœur Rust**
   derrière un petit pont HTTP, et un **vrai Chrome** par personne avec micro et caméra factices.
-  Treize scénarios, dont deux en format iPhone (`essai_telephone`, `essai_telephone_admin`) : démarrage, communauté, modération, messages privés, fichiers et vocaux, compte, appels (dont appels vers quelqu'un de hors ligne), RGPD, notifications, social
+  Vingt scénarios (dont six pour la 0.5.0 : bots importés, messages, communautés, appels, sécurité, hors ligne), dont trois en format iPhone (`essai_telephone`, `essai_telephone_admin`, `essai_mp_telephone`) : démarrage, communauté, modération, messages privés, fichiers et vocaux, compte, appels (dont appels vers quelqu'un de hors ligne), RGPD, notifications, social
   (2 et 3 personnes, son dans les deux sens vérifié sur chaque lien, caméra décodée), puis RGPD (export, code de secours, politique, règles, signalements, fichiers) et notifications. Chaque
   scénario vérifie aussi qu'aucune erreur n'apparaît dans la console et qu'aucun « null » ou
   « undefined » n'est affiché à l'écran.

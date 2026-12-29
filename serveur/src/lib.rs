@@ -3,11 +3,15 @@
 
 pub mod auth;
 pub mod bots;
+pub mod bots_import;
+pub mod bots_integres;
 pub mod communautes;
 pub mod config;
 pub mod db;
+pub mod emojis;
 pub mod erreur;
 pub mod etat;
+pub mod evenements;
 pub mod extracteurs;
 pub mod fichiers;
 pub mod images;
@@ -18,12 +22,17 @@ pub mod mp;
 pub mod mp_fichiers;
 pub mod officielle;
 pub mod permissions;
+pub mod programmes;
+pub mod regles_roles;
 pub mod rgpd;
 pub mod sauvegardes;
 pub mod secours;
 pub mod securite;
 pub mod signalements;
 pub mod social;
+pub mod sondages;
+pub mod stats;
+pub mod taches;
 pub mod util;
 pub mod valid;
 pub mod voix;
@@ -98,6 +107,38 @@ pub fn build_router(e: E) -> Router {
         .route("/communautes/{comm}/bots", get(bots::lister).post(bots::creer))
         .route("/communautes/{comm}/bots/{bid}", delete(bots::supprimer))
         .route("/communautes/{comm}/bots/{bid}/jeton", post(bots::reinitialiser))
+        .route("/communautes/{comm}/bots/analyse", post(bots_import::analyse))
+        .route("/communautes/{comm}/bots/imports", get(bots_import::lister).post(bots_import::demander))
+        .route("/communautes/{comm}/bots/imports/{iid}/approbation", post(bots_import::approuver))
+        .route("/communautes/{comm}/bots/imports/{iid}/refus", post(bots_import::refuser))
+        .route("/communautes/{comm}/bots/integres", post(bots_integres::creer))
+        .route("/communautes/{comm}/bots/{bid}/suspension", post(bots_import::suspendre).delete(bots_import::reactiver))
+        .route("/bots/verifies", get(bots_import::verifies))
+        .route("/bots/verifies/{emp}", put(bots_import::verifier).delete(bots_import::ne_plus_verifier))
+        .route("/bots/bloques", get(bots_import::bloques))
+        .route("/bots/bloques/{emp}", put(bots_import::bloquer).delete(bots_import::debloquer))
+        // ── Sondages, messages programmés ──
+        .route("/salons/{salon}/sondages", post(sondages::creer))
+        .route("/sondages/{id}/vote", put(sondages::voter))
+        .route("/sondages/{id}/cloture", post(sondages::clore))
+        .route("/salons/{salon}/programmes", post(programmes::programmer))
+        .route("/moi/programmes", get(programmes::lister))
+        .route("/programmes/{id}", delete(programmes::annuler))
+        // ── Événements, rôles automatiques, accueil, tableau de bord, émojis ──
+        .route("/communautes/{comm}/evenements", get(evenements::lister).post(evenements::creer))
+        .route("/evenements/{id}/reponse", put(evenements::repondre))
+        .route("/evenements/{id}", delete(evenements::supprimer))
+        .route("/communautes/{comm}/regles-roles", get(regles_roles::lister).post(regles_roles::creer))
+        .route("/communautes/{comm}/regles-roles/application", post(regles_roles::appliquer_maintenant))
+        .route("/communautes/{comm}/regles-roles/{id}", delete(regles_roles::supprimer))
+        .route("/communautes/{comm}/accueil", get(regles_roles::lire).put(regles_roles::definir))
+        .route("/communautes/{comm}/accueil/reponse", post(regles_roles::repondre))
+        .route("/communautes/{comm}/stats", get(stats::stats))
+        .route("/communautes/{comm}/emojis", get(emojis::lister))
+        .route(
+            "/communautes/{comm}/emojis/{x}",
+            put(emojis::ajouter).layer(DefaultBodyLimit::max(concord_protocole::EMOJI_PERSO_MAX_OCTETS + 4096)).get(emojis::lire).delete(emojis::supprimer),
+        )
         .route("/invitations-serveur", post(auth::creer_invitation_serveur))
         // ── Communautés ──
         .route("/communautes", post(communautes::creer).get(communautes::lister))

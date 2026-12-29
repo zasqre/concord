@@ -102,6 +102,7 @@ pub fn rejoindre(e: &E, uid: &str, pseudo: &str, conn: u64, salon_id: &str) -> R
                 camera: false,
                 ecran: false,
                 muet_force: force,
+                main_levee: false,
             },
         });
         v.place.insert(uid.to_string(), (salon_id.to_string(), conn));
@@ -128,7 +129,18 @@ pub fn quitter(e: &E, uid: &str, conn: u64) {
     }
 }
 
-pub fn maj_etat(e: &E, uid: &str, conn: u64, muet: bool, sourd: bool, camera: bool, ecran: bool) -> Res<()> {
+/// Ce que la personne annonce d'elle-même dans le salon vocal.
+#[derive(Clone, Copy)]
+pub struct EtatDemande {
+    pub muet: bool,
+    pub sourd: bool,
+    pub camera: bool,
+    pub ecran: bool,
+    pub main: bool,
+}
+
+pub fn maj_etat(e: &E, uid: &str, conn: u64, etat: EtatDemande) -> Res<()> {
+    let EtatDemande { muet, sourd, camera, ecran, main } = etat;
     let salon = {
         let v = e.voix.verrou();
         match v.place.get(uid) {
@@ -154,6 +166,7 @@ pub fn maj_etat(e: &E, uid: &str, conn: u64, muet: bool, sourd: bool, camera: bo
                 p.participant.sourd = sourd;
                 p.participant.camera = camera;
                 p.participant.ecran = ecran;
+                p.participant.main_levee = main;
             }
         }
     }

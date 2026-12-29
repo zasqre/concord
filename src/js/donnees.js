@@ -498,6 +498,14 @@ export function appliquerEvenement(evt) {
       break;
     }
     case "profil_maj": appliquerProfil(d); break;
+    case "bots_maj": notifier("bots", d.communaute_id); break;
+    case "evenements_maj": notifier("evenements", d.communaute_id); break;
+    case "evenement_rappel": notifier("evenement-rappel", d); break;
+    case "sondage_maj": {
+      const m = listeDe(d.salon_id).find((x) => x.id === d.message_id);
+      if (m) { m.sondage = d.sondage; notifier("messages", d.salon_id, "maj"); }
+      break;
+    }
     case "contacts_maj": notifier("contacts-a-recharger"); break;
     case "invitations_maj": notifier("invitations-a-recharger"); break;
     case "frappe": quelquunEcrit(d.salon_id, d.utilisateur_id); break;

@@ -354,7 +354,154 @@ CREATE INDEX mp_fichiers_a ON mp_fichiers(a_id);
 CREATE INDEX mp_fichiers_age ON mp_fichiers(cree_le);
 "#;
 
-const VERSION_SCHEMA: i64 = 4;
+
+/// Version 5 (Concord 0.5.0) : bots importables et vérifiés, bots intégrés, sondages, messages programmés,
+/// événements, rôles automatiques, accueil guidé, émojis de communauté.
+const SCHEMA_V5: &str = r#"
+ALTER TABLE bots ADD COLUMN origine       TEXT NOT NULL DEFAULT 'manuel';
+ALTER TABLE bots ADD COLUMN verifie       INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bots ADD COLUMN suspendu      INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bots ADD COLUMN droits_max    INTEGER;
+ALTER TABLE bots ADD COLUMN hotes         TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE bots ADD COLUMN type_integre  TEXT;
+ALTER TABLE bots ADD COLUMN config        TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE bots ADD COLUMN empreinte     TEXT;
+ALTER TABLE bots ADD COLUMN version       TEXT;
+ALTER TABLE bots ADD COLUMN auteur        TEXT;
+
+-- Une demande d'import : le manifeste, l'analyse faite par le serveur, et la décision d'une personne.
+CREATE TABLE bots_imports (
+    id             TEXT PRIMARY KEY,
+    communaute_id  TEXT NOT NULL REFERENCES communautes(id) ON DELETE CASCADE,
+    demande_par    TEXT REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    manifeste      TEXT NOT NULL,
+    empreinte      TEXT NOT NULL,
+    analyse        TEXT NOT NULL,
+    risque         TEXT NOT NULL,
+    statut         TEXT NOT NULL DEFAULT 'en_attente' CHECK (statut IN ('en_attente','approuve','refuse')),
+    cree_le        INTEGER NOT NULL,
+    decide_par     TEXT REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    decide_le      INTEGER
+);
+CREATE INDEX bots_imports_communaute ON bots_imports(communaute_id, statut);
+
+-- Listes tenues par la personne qui gère le serveur : manifestes vérifiés, manifestes interdits.
+CREATE TABLE bots_verifies (
+    empreinte  TEXT PRIMARY KEY,
+    nom        TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    ajoute_le  INTEGER NOT NULL
+);
+CREATE TABLE bots_bloques (
+    empreinte  TEXT PRIMARY KEY,
+    nom        TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    ajoute_le  INTEGER NOT NULL
+);
+
+CREATE TABLE sondages (
+    id          TEXT PRIMARY KEY,
+    message_id  TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+    question    TEXT NOT NULL,
+    multiple    INTEGER NOT NULL DEFAULT 0,
+    ferme_le    INTEGER,
+    clos        INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE sondage_options (
+    id          TEXT PRIMARY KEY,
+    sondage_id  TEXT NOT NULL REFERENCES sondages(id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    texte       TEXT NOT NULL
+);
+CREATE INDEX sondage_options_sondage ON sondage_options(sondage_id, position);
+CREATE TABLE sondage_votes (
+    option_id       TEXT NOT NULL REFERENCES sondage_options(id) ON DELETE CASCADE,
+    sondage_id      TEXT NOT NULL REFERENCES sondages(id) ON DELETE CASCADE,
+    utilisateur_id  TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    cree_le         INTEGER NOT NULL,
+    PRIMARY KEY (option_id, utilisateur_id)
+);
+CREATE INDEX sondage_votes_sondage ON sondage_votes(sondage_id);
+
+CREATE TABLE messages_programmes (
+    id         TEXT PRIMARY KEY,
+    auteur_id  TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    salon_id   TEXT NOT NULL REFERENCES salons(id) ON DELETE CASCADE,
+    texte      TEXT NOT NULL,
+    envoi_le   INTEGER NOT NULL,
+    cree_le    INTEGER NOT NULL
+);
+CREATE INDEX messages_programmes_envoi ON messages_programmes(envoi_le);
+CREATE INDEX messages_programmes_auteur ON messages_programmes(auteur_id);
+
+CREATE TABLE evenements (
+    id             TEXT PRIMARY KEY,
+    communaute_id  TEXT NOT NULL REFERENCES communautes(id) ON DELETE CASCADE,
+    salon_id       TEXT REFERENCES salons(id) ON DELETE SET NULL,
+    titre          TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    debut          INTEGER NOT NULL,
+    fin            INTEGER,
+    cree_par       TEXT REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    cree_le        INTEGER NOT NULL,
+    rappel_envoye  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX evenements_communaute ON evenements(communaute_id, debut);
+CREATE TABLE evenement_reponses (
+    evenement_id    TEXT NOT NULL REFERENCES evenements(id) ON DELETE CASCADE,
+    utilisateur_id  TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    reponse         TEXT NOT NULL CHECK (reponse IN ('oui','peut-etre','non')),
+    PRIMARY KEY (evenement_id, utilisateur_id)
+);
+
+CREATE TABLE regles_roles (
+    id             TEXT PRIMARY KEY,
+    communaute_id  TEXT NOT NULL REFERENCES communautes(id) ON DELETE CASCADE,
+    role_id        TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    genre          TEXT NOT NULL CHECK (genre IN ('anciennete_jours','messages','nouveau_jours')),
+    seuil          INTEGER NOT NULL,
+    cree_le        INTEGER NOT NULL
+);
+CREATE INDEX regles_roles_communaute ON regles_roles(communaute_id);
+
+ALTER TABLE communautes ADD COLUMN accueil_question TEXT NOT NULL DEFAULT '';
+ALTER TABLE membres ADD COLUMN accueil_fait INTEGER NOT NULL DEFAULT 0;
+UPDATE membres SET accueil_fait = 1;
+CREATE TABLE accueil_choix (
+    id             TEXT PRIMARY KEY,
+    communaute_id  TEXT NOT NULL REFERENCES communautes(id) ON DELETE CASCADE,
+    position       INTEGER NOT NULL,
+    libelle        TEXT NOT NULL,
+    role_id        TEXT REFERENCES roles(id) ON DELETE SET NULL
+);
+CREATE INDEX accueil_choix_communaute ON accueil_choix(communaute_id, position);
+
+CREATE TABLE emojis_perso (
+    id             TEXT PRIMARY KEY,
+    communaute_id  TEXT NOT NULL REFERENCES communautes(id) ON DELETE CASCADE,
+    nom            TEXT NOT NULL,
+    genre          TEXT NOT NULL,
+    contenu        BLOB NOT NULL,
+    cree_par       TEXT REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    cree_le        INTEGER NOT NULL,
+    UNIQUE (communaute_id, nom)
+);
+
+-- Rappels demandés au bot intégré « Rappels » (/rappel 10m texte).
+CREATE TABLE rappels (
+    id             TEXT PRIMARY KEY,
+    communaute_id  TEXT NOT NULL REFERENCES communautes(id) ON DELETE CASCADE,
+    salon_id       TEXT NOT NULL REFERENCES salons(id) ON DELETE CASCADE,
+    utilisateur_id TEXT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    texte          TEXT NOT NULL,
+    echeance       INTEGER NOT NULL,
+    cree_le        INTEGER NOT NULL
+);
+CREATE INDEX rappels_echeance ON rappels(echeance);
+CREATE INDEX rappels_utilisateur ON rappels(utilisateur_id);
+"#;
+
+const VERSION_SCHEMA: i64 = 5;
 
 impl Db {
     /// Ouvre (ou crée) la base. `chemin` = `None` pour une base en mémoire (tests).
@@ -417,6 +564,10 @@ impl Db {
         if version < 4 {
             c.execute_batch(&format!("BEGIN; {SCHEMA_V4} PRAGMA user_version = 4; COMMIT;"))
                 .map_err(|e| format!("mise à jour de la base (v4) : {e}"))?;
+        }
+        if version < 5 {
+            c.execute_batch(&format!("BEGIN; {SCHEMA_V5} PRAGMA user_version = 5; COMMIT;"))
+                .map_err(|e| format!("mise à jour de la base (v5) : {e}"))?;
         }
         Ok(())
     }

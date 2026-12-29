@@ -414,6 +414,7 @@ pub async fn accepter_invitation_recue(State(e): State<E>, auth: Auth, Path(id):
     })?;
     if nouveau {
         crate::communautes::notifier_membre(&e, &comm, &auth.id);
+        crate::bots_integres::bienvenue(&e, &comm, &auth.id);
     }
     e.diffuser(std::slice::from_ref(&auth.id), &Evenement::InvitationsMaj);
     Ok(Json(detail))

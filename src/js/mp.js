@@ -9,8 +9,10 @@ import { cmd, api, phrase } from "./reseau.js";
 import { crochets, contenuTexte, boutonAction, clignoter } from "./chat.js";
 import { ouvrirModale, confirmer } from "./modale.js";
 import * as F from "./fichiers.js";
+import { envoyerOuGarder } from "./sortie.js";
 import { nbEnAttente } from "./personnes.js";
 import { estTactile } from "./plateforme.js";
+import { ordreConversations, convEpinglee, aUnBrouillon, epinglesMsg, msgEpingle, basculerMsgEpingle, ttlDe, libelleDuree, dureeProche } from "./perso.js";
 
 const { etat } = D;
 const messages = new Map(); // userId → [MessagePrive], du plus ancien au plus récent
@@ -105,7 +107,7 @@ export function afficherVue() {
 export function afficherListe() {
   const liste = $("#liste-mp");
   if (!liste) return;
-  const ids = etat.mp.conversations;
+  const ids = ordreConversations(etat.mp.conversations);
   liste.replaceChildren(...(ids.length === 0
     ? [el("p", { classe: "doux liste-vide", texte: "Aucune conversation pour l'instant." })]
     : ids.map((uid) => {
@@ -115,6 +117,8 @@ export function afficherListe() {
           "aria-current": uid === etat.mp.actuelle ? "true" : null, onClick: () => ouvrirMp(uid) },
           el("span", { classe: "mp-avatar" }, avatar(nomDe(uid), 28, uid), el("span", { classe: "point-statut sur-avatar", "data-statut": pres === "hors-ligne" ? "invisible" : pres })),
           el("span", { classe: "salon-nom", texte: nomDe(uid) }),
+          aUnBrouillon(`mp:${uid}`) && uid !== etat.mp.actuelle ? el("span", { classe: "mp-brouillon", title: "Brouillon en attente", "aria-label": "Brouillon en attente" }, iconeEl("crayon")) : null,
+          convEpinglee(uid) ? el("span", { classe: "mp-epingle", title: "Conversation épinglée", "aria-label": "Conversation épinglée" }, iconeEl("epingle")) : null,
           crochets.appelARejoindre?.(uid) ? el("span", { classe: "mp-appel-ouvert", title: "Appel en cours : tu peux le rejoindre", "aria-label": "Appel en cours" }, iconeEl("telephone")) : null,
           n ? el("span", { classe: "pastille", texte: String(Math.min(n, 99)), "aria-label": `${n} message${n > 1 ? "s" : ""} non lu${n > 1 ? "s" : ""}` }) : null);
       })));
@@ -142,12 +146,34 @@ function majRejoindre() {
   if (e.finPerf != null) minuteurRejoindre = setInterval(() => { if (b.hidden) clearInterval(minuteurRejoindre); else texte(); }, 1000);
 }
 
+/** « 59 min », « 3 h », « 2 j » : le temps qu'il reste avant qu'un message éphémère s'efface. */
+function resteTexte(expire) {
+  const min = Math.max(0, Math.ceil((expire - Date.now()) / 60000));
+  if (min < 1) return "< 1 min";
+  if (min < 60) return `${min} min`;
+  if (min < 48 * 60) return `${Math.ceil(min / 60)} h`;
+  return `${Math.ceil(min / 1440)} j`;
+}
+
+/** Chaque seconde : on retire de l'écran les messages éphémères échus (le cœur les a déjà effacés du disque, ou va le faire). */
+function balayerEchus() {
+  const maintenant = Date.now();
+  let touche = false;
+  for (const [uid, l] of messages) {
+    const garde = l.filter((m) => !m.expire_le || m.expire_le > maintenant);
+    if (garde.length !== l.length) { messages.set(uid, garde); touche = true; }
+  }
+  if (touche && etat.vue === "mp") afficherMessages("aucun");
+  else if (etat.vue === "mp") for (const n of document.querySelectorAll("#messages [data-expire]")) n.lastChild.textContent = resteTexte(Number(n.dataset.expire));
+}
+
 function afficherEntete() {
   const uid = etat.mp.actuelle;
   majRejoindre();
   $("#entete-symbole").hidden = true;
   $("#titre-salon").textContent = uid ? nomDe(uid) : "Messages privés";
-  $("#sous-titre-salon").textContent = uid ? "Chiffré de bout en bout : seuls vous deux pouvez le lire" : "";
+  const ttl = uid ? ttlDe(uid) : 0;
+  $("#sous-titre-salon").textContent = uid ? `Chiffré de bout en bout : seuls vous deux pouvez le lire${ttl ? ` · Éphémères : ${libelleDuree(ttl).toLowerCase()}` : ""}` : "";
   $("#bouton-membres").hidden = true;
   const ok = Boolean(uid);
   for (const id of ["#bouton-securite", "#bouton-appel-mp", "#bouton-video-mp"]) $(id).hidden = !ok;
@@ -160,6 +186,26 @@ function afficherEntete() {
   $("#bouton-vocal").disabled = !ok;
   $("#bouton-envoyer").disabled = !ok || (champ.value.trim() === "" && F.pretes().length === 0) || F.enCours();
   $("#form-message").classList.toggle("inactif", !ok);
+}
+
+/** Bandeaux propres à la conversation : « l'autre envoie des messages éphémères » et le dernier message épinglé. */
+function bandeauxPlus(uid) {
+  const sortie = [];
+  const derniere = [...(messages.get(uid) ?? [])].reverse().find((m) => !m.de_moi && m.expire_le);
+  const duree = derniere ? dureeProche(derniere) : 0;
+  if (duree && duree !== ttlDe(uid)) {
+    sortie.push(el("div", { classe: "avert info", role: "status" },
+      iconeEl("sablier"), el("span", { texte: `${nomDe(uid)} envoie des messages éphémères (${libelleDuree(duree).toLowerCase()}). Les tiens ne le sont pas.` }),
+      el("button", { type: "button", classe: "bouton petit secondaire", texte: "Faire pareil", onClick: () => crochets.reglerEphemeres?.(uid, duree) })));
+  }
+  const epingles = epinglesMsg(uid).map((id) => (messages.get(uid) ?? []).find((m) => m.id === id)).filter(Boolean);
+  if (epingles.length) {
+    const dernier = epingles.at(-1);
+    sortie.push(el("button", { type: "button", classe: "bandeau-epingle", title: "Voir les messages épinglés", onClick: () => crochets.voirEpingles?.(uid) },
+      iconeEl("epingle"),
+      el("span", { classe: "bandeau-epingle-texte" }, el("strong", { texte: epingles.length > 1 ? `${epingles.length} messages épinglés` : "Message épinglé" }), " ", dernier.texte !== "" ? dernier.texte.replace(/\s+/g, " ").slice(0, 90) : (dernier.piece?.nom ?? "Fichier"))));
+  }
+  return sortie;
 }
 
 function bandeaux(uid) {
@@ -183,7 +229,7 @@ export function afficherMessages(mode = "aucun") {
       el("button", { type: "button", classe: "bouton", texte: "Nouvelle conversation", onClick: () => crochets.nouvelleConversation?.() })));
     return;
   }
-  zone.append(...bandeaux(uid));
+  zone.append(...bandeaux(uid), ...bandeauxPlus(uid));
   if (!charges.has(uid)) {
     zone.append(el("div", { classe: "vide" }, el("span", { classe: "doux", texte: "Chargement…" })));
     return;
@@ -205,8 +251,15 @@ export function afficherMessages(mode = "aucun") {
     const colonne = el("div", { classe: "msg-col" },
       !suite && !moi ? el("div", { classe: "msg-nom" }, el("strong", { classe: "pseudo-couleur", texte: pseudo }), el("span", { classe: "msg-heure", texte: heureDe(m.cree_le) })) : null,
       m.texte !== "" || !m.piece ? el("div", { classe: "bulle" }, ...contenuTexte(m.texte)) : null,
-      F.elementPieceMp(m));
+      F.elementPieceMp(m),
+      m.expire_le || msgEpingle(uid, m.id)
+        ? el("div", { classe: "msg-etiquettes" },
+            msgEpingle(uid, m.id) ? el("span", { classe: "msg-etiquette", title: "Épinglé (pour toi seulement)" }, iconeEl("epingle"), "Épinglé") : null,
+            m.expire_le ? el("span", { classe: "msg-etiquette", title: `S'efface le ${new Date(m.expire_le).toLocaleString("fr-FR")}`, "data-expire": m.expire_le }, iconeEl("sablier"), resteTexte(m.expire_le)) : null)
+        : null);
     const actions = el("div", { classe: "msg-actions" }, el("span", { texte: heureDe(m.cree_le) }),
+      boutonAction("epingle", msgEpingle(uid, m.id) ? "Retirer l'épingle" : "Épingler (pour toi seulement)", () => basculerMsgEpingle(uid, m.id)),
+      m.texte !== "" ? boutonAction("transferer", "Transférer ce message", () => crochets.transferer?.({ texte: m.texte, de: pseudo, id: m.id, depuisMp: true })) : null,
       moi ? boutonAction("corbeille", "Supprimer ce message", () => supprimerMp(m), "supprimer") : null);
     const ligne = el("article", { classe: ["msg", moi ? "moi" : "autre", suite ? "suite" : "", anime ? "entree" : ""].filter(Boolean).join(" "), "data-id": m.id, vars: { "--i": Math.max(0, i - premierAnime) } });
     if (moi) ligne.append(actions, colonne);
@@ -271,15 +324,18 @@ export async function envoyerMp(texte) {
   const pieces = F.piecesMp();
   if ((!propre && pieces.length === 0) || !uid) return false;
   if (pieces.length === 0) {
-    const r = await A.essayer(() => cmd("mp_envoyer", { a: uid, texte: propre }));
+    const ttl = ttlDe(uid);
+    const envoi = () => cmd("mp_envoyer", { a: uid, texte: propre, ...(ttl > 0 ? { ttl } : {}) });
+    // Connexion coupée : le message attend sur cet appareil et partira au retour du réseau (sortie.js).
+    const r = await A.essayer(() => envoyerOuGarder({ genre: "mp", cible: uid, texte: propre }, envoi));
     if (!r) return false;
-    apresEnvoi(uid, r);
+    if (!r.garde) apresEnvoi(uid, r);
     return true;
   }
   // Des fichiers : un message par fichier, le texte accompagne le premier.
   let legende = propre;
   for (const p of pieces) {
-    const r = await A.essayer(() => F.envoyerFichierMp(uid, legende, { nom: p.nom, genre: p.genre, blob: p.blob }));
+    const r = await A.essayer(() => F.envoyerFichierMp(uid, legende, { nom: p.nom, genre: p.genre, blob: p.blob, ttl: ttlDe(uid) }));
     if (!r) return legende === ""; // le premier a échoué : on rend le texte à la personne ; sinon il est déjà parti
     legende = "";
     F.retirer(p.cle);
@@ -288,11 +344,19 @@ export async function envoyerMp(texte) {
   return true;
 }
 
+/** Envoie un texte à quelqu'un précis (transfert, message programmé), sans passer par la barre d'écriture. Lance une erreur si ça échoue. */
+export async function envoyerTexteA(uid, texte) {
+  const ttl = ttlDe(uid);
+  const r = await cmd("mp_envoyer", { a: uid, texte: texte.trim(), ...(ttl > 0 ? { ttl } : {}) });
+  apresEnvoi(uid, r);
+  return r;
+}
+
 /** Un message vocal enregistré : il part tout de suite, comme un fichier. */
 export async function envoyerVocalMp(v) {
   const uid = etat.mp.actuelle;
   if (!uid) return false;
-  const r = await A.essayer(() => F.envoyerFichierMp(uid, "", { nom: v.nom, genre: v.genre, blob: v.blob, duree_ms: v.duree_ms }));
+  const r = await A.essayer(() => F.envoyerFichierMp(uid, "", { nom: v.nom, genre: v.genre, blob: v.blob, duree_ms: v.duree_ms, ttl: ttlDe(uid) }));
   if (!r) return false;
   apresEnvoi(uid, r);
   return true;
@@ -419,6 +483,10 @@ export function initMp() {
   $("#bouton-appel-mp").addEventListener("click", () => crochets.appeler?.(etat.mp.actuelle, false));
   $("#bouton-video-mp").addEventListener("click", () => crochets.appeler?.(etat.mp.actuelle, true));
   D.abonner("mp", aLArrivee);
+  D.abonner("brouillons", () => afficherListe());
+  D.abonner("epingles", () => { afficherListe(); if (etat.vue === "mp") afficherMessages("aucun"); });
+  D.abonner("ephemeres", () => { if (etat.vue === "mp") { afficherEntete(); afficherMessages("aucun"); } });
+  setInterval(balayerEchus, 1000);
   D.abonner("salon", (genre) => { if (genre !== "ouverture-mp") { afficherVue(); afficherListe(); } });
   D.abonner("presence", () => { for (const [id, p] of profils) { const v = etat.presences.get(id); if (v) profils.set(id, { ...p, ...v }); } afficherListe(); });
   D.abonner("tout", () => { messages.clear(); charges.clear(); profils.clear(); securite.clear(); afficherVue(); afficherListe(); });

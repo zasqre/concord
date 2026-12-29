@@ -24,18 +24,35 @@ use crate::securite;
 use crate::util::{maintenant_ms, nouvel_id};
 use crate::valid;
 
-fn lire_bot(c: &Connection, e: &E, uid: &str) -> Res<Bot> {
-    let (description, cree_par, cree_le): (String, Option<String>, i64) = c
-        .query_row("SELECT description, cree_par, cree_le FROM bots WHERE utilisateur_id = ?1", [uid], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
-        .map_err(|_| Erreur::introuvable())?;
+pub(crate) fn lire_bot(c: &Connection, e: &E, uid: &str) -> Res<Bot> {
     let utilisateur = lecteurs::utilisateur_public(c, &e.hub, uid)?.ok_or_else(Erreur::introuvable)?;
-    Ok(Bot { utilisateur, description, cree_par, cree_le })
+    c
+        .query_row(
+            "SELECT description, cree_par, cree_le, origine, verifie, suspendu, droits_max, hotes, type_integre, version, auteur
+             FROM bots WHERE utilisateur_id = ?1",
+            [uid],
+            |r| {
+                Ok(Bot {
+                    utilisateur: utilisateur.clone(),
+                    description: r.get(0)?,
+                    cree_par: r.get(1)?,
+                    cree_le: r.get(2)?,
+                    origine: r.get(3)?,
+                    verifie: r.get::<_, i64>(4)? != 0,
+                    suspendu: r.get::<_, i64>(5)? != 0,
+                    droits_max: r.get::<_, Option<i64>>(6)?.map(|d| d as u64),
+                    hotes: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default(),
+                    type_integre: r.get(8)?,
+                    version: r.get(9)?,
+                    auteur: r.get(10)?,
+                })
+            },
+        )
+        .map_err(|_| Erreur::introuvable())
 }
 
 /// Le bot doit appartenir à cette communauté (sinon « introuvable » : on ne révèle pas les bots des autres).
-fn bot_de(c: &Connection, comm: &str, bot: &str) -> Res<()> {
+pub(crate) fn bot_de(c: &Connection, comm: &str, bot: &str) -> Res<()> {
     let ok: bool = c.query_row(
         "SELECT EXISTS (SELECT 1 FROM bots WHERE utilisateur_id = ?1 AND communaute_id = ?2)",
         [bot, comm],
@@ -122,6 +139,10 @@ pub async fn reinitialiser(State(e): State<E>, auth: Auth, Path((comm, bid)): Pa
         let m = permissions::exiger_membre(tx, &comm, &auth.id)?;
         permissions::exiger(&m, GERER_BOTS)?;
         bot_de(tx, &comm, &bid)?;
+        let suspendu: i64 = tx.query_row("SELECT suspendu FROM bots WHERE utilisateur_id = ?1", [&bid], |r| r.get(0))?;
+        if suspendu != 0 {
+            return Err(Erreur::conflit("Ce bot est suspendu : réactive-le d'abord."));
+        }
         tx.execute("DELETE FROM sessions WHERE utilisateur_id = ?1", [&bid])?;
         let (jeton, _) = creer_session(tx, &bid, "bot", &e.cfg)?;
         journaliser(tx, &comm, Some(&auth.id), "bot_jeton_renouvele", Some(&bid), "")?;

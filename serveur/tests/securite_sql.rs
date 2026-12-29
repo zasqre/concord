@@ -20,8 +20,10 @@ const PERMIS: &[(&str, &str)] = &[
     ("db.rs", "BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"),
     ("db.rs", "BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"),
     ("db.rs", "BEGIN; {SCHEMA_V4} PRAGMA user_version = 4; COMMIT;"),
+    ("db.rs", "BEGIN; {SCHEMA_V5} PRAGMA user_version = 5; COMMIT;"),
     // Même principe : une liste de `?,?,?` fabriquée à partir d'un nombre.
     ("lecteurs.rs", "FROM fichiers WHERE message_id IN ({})"),
+    ("lecteurs.rs", "FROM sondages WHERE message_id IN ({})"),
 ];
 
 fn fichiers_rust(dossier: &Path, sortie: &mut Vec<std::path::PathBuf>) {
@@ -92,6 +94,7 @@ fn les_requetes_sont_des_textes_fixes() {
         ("db.rs", "c.execute_batch(&format!(\"BEGIN; {SCHEMA_V2}"), // idem, version 2
         ("db.rs", "c.execute_batch(&format!(\"BEGIN; {SCHEMA_V3}"), // idem, version 3
         ("db.rs", "c.execute_batch(&format!(\"BEGIN; {SCHEMA_V4}"), // idem, version 4
+        ("db.rs", "c.execute_batch(&format!(\"BEGIN; {SCHEMA_V5}"), // idem, version 5
     ];
     let mut fichiers = vec![];
     fichiers_rust(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").as_path(), &mut fichiers);

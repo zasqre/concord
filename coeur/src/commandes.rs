@@ -145,6 +145,9 @@ struct ArgsApi {
 struct ArgsMpEnvoi {
     a: String,
     texte: String,
+    /// Message éphémère : durée de vie en secondes.
+    #[serde(default)]
+    ttl: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -160,7 +163,20 @@ struct ArgsMpFichier {
     /// Durée d'un message vocal, en millisecondes.
     #[serde(default)]
     duree_ms: Option<u32>,
+    #[serde(default)]
+    ttl: Option<u32>,
 }
+
+/// Garder un fichier fabriqué par la page (un enregistrement d'appel, un export de messages) dans « Téléchargements ».
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArgsEnregistrerLocal {
+    nom: String,
+    donnees: String,
+}
+
+/// Taille maximale d'un fichier gardé ainsi (un enregistrement d'une ou deux heures reste bien en dessous).
+const LOCAL_MAX_OCTETS: usize = 200 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +214,25 @@ struct ArgsVerif {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ArgsNom {
+    nom: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArgsNomValeur {
+    nom: String,
+    valeur: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArgsUrl {
+    url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ArgsId {
     id: String,
 }
@@ -209,6 +244,18 @@ struct ArgsImage {
     #[serde(default)]
     id: Option<String>,
     /// `envoyer` seulement : le contenu en base64.
+    #[serde(default)]
+    donnees: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArgsEmoji {
+    communaute: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    nom: Option<String>,
     #[serde(default)]
     donnees: Option<String>,
 }
@@ -437,6 +484,26 @@ impl Appli {
                 let (genre, octets) = c.api().lire_image(a.genre, &id).await?;
                 Ok(json!({"genre": genre, "donnees": base64::engine::general_purpose::STANDARD.encode(octets)}))
             }
+            "emoji_lire" => {
+                // Un émoji de communauté, pour l'afficher : octets en base64, gardés en mémoire par la page.
+                let a: ArgsEmoji = args(a)?;
+                let (c, _) = self.client().await?;
+                let id = a.id.ok_or_else(|| Erreur::Invalide("Il faut dire quel émoji.".into()))?;
+                let (genre, octets) = c.api().lire_emoji(&a.communaute, &id).await?;
+                Ok(json!({"genre": genre, "donnees": base64::engine::general_purpose::STANDARD.encode(octets)}))
+            }
+            "emoji_envoyer" => {
+                let a: ArgsEmoji = args(a)?;
+                let (c, _) = self.client().await?;
+                let nom = a.nom.ok_or_else(|| Erreur::Invalide("Il faut un nom pour l'émoji.".into()))?;
+                let octets = base64::engine::general_purpose::STANDARD
+                    .decode(a.donnees.unwrap_or_default().as_bytes())
+                    .map_err(|_| Erreur::Invalide("Image illisible.".into()))?;
+                if octets.is_empty() || octets.len() > concord_protocole::EMOJI_PERSO_MAX_OCTETS {
+                    return Err(Erreur::Invalide("Cet émoji est vide ou trop gros (128 Ko au plus).".into()));
+                }
+                c.api().envoyer_emoji(&a.communaute, &nom, octets).await
+            }
             "fichier_enregistrer" => {
                 // Pour GARDER un fichier : écrit dans « Téléchargements » sans jamais écraser ni ouvrir quoi que ce soit.
                 let a: ArgsFichierEnregistrer = args(a)?;
@@ -446,6 +513,28 @@ impl Appli {
                 let chemin = crate::export::ecrire_sans_ecraser(&dossier, &a.nom, &octets)?;
                 Ok(json!({"chemin": chemin.display().to_string()}))
             }
+            "enregistrer_local" => {
+                // Le nom est assaini et le fichier ne remplace jamais un autre : même règle que pour les fichiers reçus.
+                let a: ArgsEnregistrerLocal = args(a)?;
+                if a.donnees.len() > LOCAL_MAX_OCTETS / 3 * 4 + 8 {
+                    return Err(Erreur::Invalide("Ce fichier est trop gros pour être enregistré (200 Mo au plus).".into()));
+                }
+                let octets = base64::engine::general_purpose::STANDARD
+                    .decode(a.donnees.as_bytes())
+                    .map_err(|_| Erreur::Invalide("Fichier illisible.".into()))?;
+                if octets.is_empty() {
+                    return Err(Erreur::Invalide("Ce fichier est vide.".into()));
+                }
+                let dossier = self.dossier_telechargements()?.clone();
+                let chemin = crate::export::ecrire_sans_ecraser(&dossier, &a.nom, &octets)?;
+                Ok(json!({"chemin": chemin.display().to_string()}))
+            }
+            "mp_toutes" => {
+                // Tous les messages d'une conversation, pour les exporter (les messages éphémères échus n'existent plus).
+                let a: ArgsAvec = args(a)?;
+                let (c, _) = self.client().await?;
+                Ok(serde_json::to_value(c.conversation_toute(&a.avec)?)?)
+            }
             "exporter_donnees" => {
                 let (c, _) = self.client().await?;
                 let dossier = self.dossier_telechargements()?.clone();
@@ -454,7 +543,7 @@ impl Appli {
             "mp_envoyer" => {
                 let a: ArgsMpEnvoi = args(a)?;
                 let (c, _) = self.client().await?;
-                let (m, avert) = c.envoyer_mp(&a.a, &a.texte).await?;
+                let (m, avert) = c.envoyer_mp_ttl(&a.a, &a.texte, a.ttl).await?;
                 Ok(json!({"message": m, "avertissements": avert}))
             }
             "mp_envoyer_fichier" => {
@@ -464,7 +553,7 @@ impl Appli {
                     .decode(a.donnees.as_bytes())
                     .map_err(|_| Erreur::Invalide("Fichier illisible.".into()))?;
                 let f = crate::client::FichierAJoindre { nom: a.nom, genre: a.genre, octets, duree_ms: a.duree_ms };
-                let (m, avert) = c.envoyer_mp_fichier(&a.a, &a.texte, f).await?;
+                let (m, avert) = c.envoyer_mp_fichier_ttl(&a.a, &a.texte, f, a.ttl).await?;
                 Ok(json!({"message": m, "avertissements": avert}))
             }
             "mp_piece" => {
@@ -506,6 +595,23 @@ impl Appli {
             "mp_conversations" => {
                 let (c, _) = self.client().await?;
                 Ok(serde_json::to_value(c.conversations()?)?)
+            }
+            // Import d'un bot par lien : l'ordinateur de la personne télécharge le manifeste (voir lien_bot.rs).
+            "bot_manifeste_lien" => {
+                let a: ArgsUrl = args(a)?;
+                Ok(json!({"manifeste": crate::lien_bot::recuperer_manifeste(&a.url).await?}))
+            }
+            // Petites données de l'interface (brouillons, messages programmés des MP…), scellées dans le coffre du compte.
+            "ui_lire" => {
+                let a: ArgsNom = args(a)?;
+                let (c, _) = self.client().await?;
+                Ok(match c.ui_lire(&a.nom)? { Some(v) => Value::String(v), None => Value::Null })
+            }
+            "ui_ecrire" => {
+                let a: ArgsNomValeur = args(a)?;
+                let (c, _) = self.client().await?;
+                c.ui_ecrire(&a.nom, &a.valeur)?;
+                Ok(Value::Null)
             }
             "mp_code" => {
                 let a: ArgsAvec = args(a)?;
@@ -578,10 +684,25 @@ impl Appli {
         let em = self.emetteur.clone();
         let c2 = client.clone();
         let tache = tokio::spawn(async move {
-            while let Some(evt) = flux.recevoir().await {
-                transmettre(&em, &c2, &evt).await;
-                if evt == EvtFlux::SessionTerminee {
-                    break;
+            // Toutes les 15 secondes : on efface les messages éphémères échus et on prévient l'interface.
+            let mut horloge = tokio::time::interval(Duration::from_secs(15));
+            horloge.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    evt = flux.recevoir() => {
+                        let Some(evt) = evt else { break };
+                        transmettre(&em, &c2, &evt).await;
+                        if evt == EvtFlux::SessionTerminee {
+                            break;
+                        }
+                    }
+                    _ = horloge.tick() => {
+                        if let Ok(faits) = c2.purger_ephemeres().await {
+                            if !faits.is_empty() {
+                                em("concord-mp", json!({"nouveaux": [], "supprimes": faits, "avertissements": [], "le": maintenant_ms()}));
+                            }
+                        }
+                    }
                 }
             }
         });

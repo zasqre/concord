@@ -443,6 +443,32 @@ pub struct Bot {
     pub description: String,
     pub cree_par: Option<Id>,
     pub cree_le: i64,
+    /// `manuel` (créé à la main), `importe` (manifeste examiné et approuvé) ou `integre` (fourni avec le serveur).
+    #[serde(default = "origine_manuelle")]
+    pub origine: String,
+    /// Le manifeste de ce bot figure dans la liste des bots vérifiés par la personne qui gère le serveur (ou le bot est intégré).
+    #[serde(default)]
+    pub verifie: bool,
+    /// Un bot suspendu n'a plus de jeton valable tant qu'on ne l'a pas réactivé.
+    #[serde(default)]
+    pub suspendu: bool,
+    /// Droits maximum qu'on lui a accordés à l'approbation (`None` : bot créé à la main, sans plafond).
+    #[serde(default)]
+    pub droits_max: Option<u64>,
+    /// Sites qu'il a déclarés (seuls liens qu'il peut écrire).
+    #[serde(default)]
+    pub hotes: Vec<String>,
+    /// `bienvenue` ou `rappels` pour un bot intégré.
+    #[serde(default)]
+    pub type_integre: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub auteur: Option<String>,
+}
+
+fn origine_manuelle() -> String {
+    "manuel".into()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -772,6 +798,9 @@ pub struct Message {
     pub nonce: Option<String>,
     #[serde(default)]
     pub fichiers: Vec<PieceJointe>,
+    /// Présent si le message est un sondage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sondage: Option<Sondage>,
 }
 
 /// Un fichier attaché à un message (le contenu se télécharge à part).
@@ -943,6 +972,383 @@ pub struct AccuserMp {
     pub ids: Vec<Id>,
 }
 
+
+// ───────────────────────────── Bots importables ─────────────────────────────
+
+/// Version du format de manifeste qu'on sait lire.
+pub const SCHEMA_BOT: &str = "concord-bot/1";
+
+/// Ce qu'un bot déclare de lui-même. Le serveur ne lui fait pas confiance : il l'analyse (voir `AnalyseBot`),
+/// une personne approuve, et c'est ce qu'elle a approuvé qui sert de plafond au bot.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ManifesteBot {
+    pub schema: String,
+    pub nom: String,
+    #[serde(default)]
+    pub description: String,
+    pub auteur: String,
+    pub version: String,
+    /// Page de présentation (https).
+    #[serde(default)]
+    pub page: Option<String>,
+    /// Politique de confidentialité (https). Demandée dès que le bot parle à un site extérieur.
+    #[serde(default)]
+    pub confidentialite: Option<String>,
+    /// Noms des droits demandés (`ENVOYER_MESSAGES`, `REAGIR`…).
+    #[serde(default)]
+    pub droits: Vec<String>,
+    /// Sites extérieurs que le bot contacte ou vers lesquels il peut écrire des liens.
+    #[serde(default)]
+    pub hotes: Vec<String>,
+    #[serde(default)]
+    pub commandes: Vec<CommandeBot>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CommandeBot {
+    pub nom: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Une remarque de l'analyse automatique. `niveau` : `info`, `attention`, `danger` ou `bloquant`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ConstatBot {
+    pub niveau: String,
+    pub code: String,
+    pub message: String,
+}
+
+/// Résultat de l'analyse automatique d'un manifeste. `risque` : `faible`, `moyen`, `eleve` ou `refuse`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AnalyseBot {
+    pub risque: String,
+    pub constats: Vec<ConstatBot>,
+    /// Droits demandés, reconnus et acceptables (les autres sont refusés d'office).
+    pub droits: Vec<String>,
+    /// Empreinte SHA-256 du manifeste : deux fichiers identiques ont la même.
+    pub empreinte: String,
+    /// Cette empreinte figure dans la liste des bots vérifiés par la personne qui gère le serveur.
+    pub verifie: bool,
+    /// Le manifeste est interdit sur ce serveur (liste noire) ou invalide : on ne peut pas le demander.
+    pub refuse: bool,
+    pub nom: String,
+    pub description: String,
+    pub auteur: String,
+    pub version: String,
+    pub hotes: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct DemanderImportBot {
+    /// Le texte JSON du manifeste, tel qu'on l'a reçu.
+    pub manifeste: String,
+}
+
+/// Une demande d'import. `statut` : `en_attente`, `approuve` ou `refuse`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ImportBot {
+    pub id: Id,
+    pub communaute_id: Id,
+    pub statut: String,
+    pub demande_par: Option<Id>,
+    pub demande_par_pseudo: String,
+    pub cree_le: i64,
+    pub decide_par: Option<Id>,
+    pub decide_le: Option<i64>,
+    pub analyse: AnalyseBot,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ApprouverImportBot {
+    /// Les droits qu'on accepte de lui donner (au plus ceux qu'il a demandés).
+    pub droits: Vec<String>,
+    /// « J'ai lu le rapport et je veux ce bot dans ma communauté. »
+    pub confirmation: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerBotIntegre {
+    /// `bienvenue` ou `rappels`.
+    pub genre: String,
+    #[serde(default)]
+    pub nom: Option<String>,
+    /// Salon où le bot de bienvenue écrit.
+    #[serde(default)]
+    pub salon_id: Option<Id>,
+    /// Texte de bienvenue (`{pseudo}` est remplacé par le nom de la personne).
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Une empreinte de manifeste mise sur la liste des bots vérifiés (ou bloqués) du serveur.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EmpreinteBot {
+    pub empreinte: String,
+    pub nom: String,
+    pub note: String,
+    pub ajoute_le: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct NoterEmpreinteBot {
+    #[serde(default)]
+    pub nom: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Noms des droits, tels qu'on les écrit dans un manifeste.
+pub const NOMS_DROITS: &[(&str, u64)] = &[
+    ("VOIR_SALON", perms::VOIR_SALON),
+    ("ENVOYER_MESSAGES", perms::ENVOYER_MESSAGES),
+    ("LIRE_HISTORIQUE", perms::LIRE_HISTORIQUE),
+    ("REAGIR", perms::REAGIR),
+    ("GERER_MESSAGES", perms::GERER_MESSAGES),
+    ("CONNEXION_VOCALE", perms::CONNEXION_VOCALE),
+    ("PARLER", perms::PARLER),
+    ("VIDEO", perms::VIDEO),
+    ("PARTAGE_ECRAN", perms::PARTAGE_ECRAN),
+    ("COUPER_AUTRES", perms::COUPER_AUTRES),
+    ("CREER_INVITATION", perms::CREER_INVITATION),
+    ("EXCLURE", perms::EXCLURE),
+    ("BANNIR", perms::BANNIR),
+    ("METTRE_EN_SOURDINE", perms::METTRE_EN_SOURDINE),
+    ("GERER_SALONS", perms::GERER_SALONS),
+    ("GERER_ROLES", perms::GERER_ROLES),
+    ("GERER_COMMUNAUTE", perms::GERER_COMMUNAUTE),
+    ("VOIR_JOURNAL", perms::VOIR_JOURNAL),
+    ("ADMINISTRATEUR", perms::ADMINISTRATEUR),
+    ("JOINDRE_FICHIERS", perms::JOINDRE_FICHIERS),
+    ("CHANGER_SURNOM", perms::CHANGER_SURNOM),
+    ("GERER_BOTS", perms::GERER_BOTS),
+];
+
+// ───────────────────────────── Sondages ─────────────────────────────
+
+pub const SONDAGE_OPTIONS_MIN: usize = 2;
+pub const SONDAGE_OPTIONS_MAX: usize = 10;
+pub const SONDAGE_QUESTION_MAX: usize = 200;
+pub const SONDAGE_OPTION_MAX: usize = 80;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct OptionSondage {
+    pub id: Id,
+    pub texte: String,
+    /// Qui a voté pour ce choix (un sondage n'est pas anonyme, comme les réactions).
+    pub votants: Vec<Id>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Sondage {
+    pub id: Id,
+    pub question: String,
+    pub multiple: bool,
+    pub options: Vec<OptionSondage>,
+    /// Heure de clôture automatique (ms), si on en a choisi une.
+    pub ferme_le: Option<i64>,
+    pub clos: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerSondage {
+    pub question: String,
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub multiple: bool,
+    /// Durée avant clôture automatique, en minutes (1 à 10080 : une semaine). Vide : jamais.
+    #[serde(default)]
+    pub duree_min: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct VoterSondage {
+    /// Les choix retenus (vide : retirer son vote).
+    pub options: Vec<Id>,
+}
+
+// ───────────────────────────── Messages programmés ─────────────────────────────
+
+pub const PROGRAMMES_MAX: u32 = 25;
+pub const PROGRAMME_HORIZON_JOURS: i64 = 30;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ProgrammerMessage {
+    pub texte: String,
+    /// Heure d'envoi (ms depuis 1970), entre 1 minute et 30 jours dans le futur.
+    pub envoi_le: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MessageProgramme {
+    pub id: Id,
+    pub salon_id: Id,
+    pub salon_nom: String,
+    pub communaute_nom: String,
+    pub texte: String,
+    pub envoi_le: i64,
+}
+
+// ───────────────────────────── Événements d'une communauté ─────────────────────────────
+
+pub const EVENEMENT_TITRE_MAX: usize = 80;
+pub const EVENEMENT_DESCRIPTION_MAX: usize = 500;
+pub const EVENEMENTS_A_VENIR_MAX: u32 = 100;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ReponseEvenement {
+    pub utilisateur_id: Id,
+    pub pseudo: String,
+    /// `oui`, `peut-etre` ou `non`.
+    pub reponse: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EvenementCommunaute {
+    pub id: Id,
+    pub communaute_id: Id,
+    pub salon_id: Option<Id>,
+    pub titre: String,
+    pub description: String,
+    pub debut: i64,
+    pub fin: Option<i64>,
+    pub cree_par: Option<Id>,
+    pub reponses: Vec<ReponseEvenement>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerEvenement {
+    pub titre: String,
+    #[serde(default)]
+    pub description: String,
+    pub debut: i64,
+    #[serde(default)]
+    pub fin: Option<i64>,
+    #[serde(default)]
+    pub salon_id: Option<Id>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RepondreEvenement {
+    /// `oui`, `peut-etre`, `non`.
+    pub reponse: String,
+}
+
+// ───────────────────────────── Rôles automatiques, accueil guidé, tableau de bord ─────────────────────────────
+
+pub const REGLES_ROLES_MAX: u32 = 10;
+pub const ACCUEIL_CHOIX_MAX: usize = 6;
+
+/// `anciennete_jours` : on a rejoint il y a au moins N jours. `messages` : on a écrit au moins N messages.
+/// `nouveau_jours` : le rôle est donné à l'arrivée et retiré après N jours.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RegleRole {
+    pub id: Id,
+    pub role_id: Id,
+    pub genre: String,
+    pub seuil: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CreerRegleRole {
+    pub role_id: Id,
+    pub genre: String,
+    pub seuil: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ChoixAccueil {
+    pub id: Id,
+    pub libelle: String,
+    pub role_id: Option<Id>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Accueil {
+    pub question: String,
+    pub choix: Vec<ChoixAccueil>,
+    /// Cette personne y a déjà répondu (ou on ne le lui demande pas).
+    pub fait: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct DefinirAccueil {
+    pub question: String,
+    pub choix: Vec<DefinirChoixAccueil>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct DefinirChoixAccueil {
+    pub libelle: String,
+    #[serde(default)]
+    pub role_id: Option<Id>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RepondreAccueil {
+    /// `None` : « passer ».
+    #[serde(default)]
+    pub choix_id: Option<Id>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct JourStats {
+    /// Début du jour (ms, UTC).
+    pub jour: i64,
+    pub messages: u32,
+    pub nouveaux: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SalonStats {
+    pub salon_id: Id,
+    pub nom: String,
+    pub messages: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StatsCommunaute {
+    pub membres: u32,
+    pub actifs_7j: u32,
+    pub nouveaux_7j: u32,
+    pub messages_7j: u32,
+    pub jours: Vec<JourStats>,
+    pub salons: Vec<SalonStats>,
+    pub signalements_ouverts: u32,
+    pub bots: u32,
+    pub bots_en_attente: u32,
+    pub evenements_a_venir: u32,
+}
+
+// ───────────────────────────── Émojis de la communauté ─────────────────────────────
+
+pub const EMOJIS_PAR_COMMUNAUTE: u32 = 50;
+pub const EMOJI_PERSO_MAX_OCTETS: usize = 128 * 1024;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EmojiPerso {
+    pub id: Id,
+    pub communaute_id: Id,
+    /// Ce qu'on écrit entre deux « : » (lettres, chiffres, tiret bas ; 2 à 24 caractères).
+    pub nom: String,
+    pub cree_le: i64,
+}
+
 // ───────────────────────────── Temps réel (WebSocket) ─────────────────────────────
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -955,6 +1361,9 @@ pub struct ParticipantVoix {
     pub ecran: bool,
     /// Rendu muet par un modérateur (le client doit l'appliquer).
     pub muet_force: bool,
+    /// A levé la main pour demander la parole.
+    #[serde(default)]
+    pub main_levee: bool,
 }
 
 /// Un appel ouvert, vu par l'une des deux personnes.
@@ -987,7 +1396,15 @@ pub enum CommandeWs {
     Frappe { salon_id: Id },
     VoixRejoindre { salon_id: Id },
     VoixQuitter,
-    VoixEtat { muet: bool, sourd: bool, camera: bool, ecran: bool },
+    VoixEtat {
+        muet: bool,
+        sourd: bool,
+        camera: bool,
+        ecran: bool,
+        /// Main levée pour demander la parole.
+        #[serde(default)]
+        main: bool,
+    },
     VoixCouper { salon_id: Id, utilisateur_id: Id, muet: bool },
     /// Message de coordination d'appel (offre, réponse, candidat ICE…) pour un autre participant.
     Signal { a: Id, donnees: Value },
@@ -1057,6 +1474,14 @@ pub enum Evenement {
     MpNouveau { id: Id, de_utilisateur: Id },
     /// Il y a des signalements à regarder dans cette communauté (envoyé à ceux qui peuvent les traiter).
     SignalementsMaj { communaute_id: Id, ouverts: u32 },
+    /// Un sondage a reçu un vote ou a été clos : met à jour le message correspondant.
+    SondageMaj { salon_id: Id, message_id: Id, sondage: Sondage },
+    /// Les événements de cette communauté ont changé : recharge la liste.
+    EvenementsMaj { communaute_id: Id },
+    /// Un événement auquel tu as répondu « oui » ou « peut-être » commence bientôt.
+    EvenementRappel { communaute_id: Id, id: Id, titre: String, debut: i64 },
+    /// Des bots attendent une décision dans cette communauté (envoyé à ceux qui peuvent les approuver).
+    BotsMaj { communaute_id: Id },
     /// Le profil de quelqu'un a changé (photo, bannière, couleur, à propos) : à mettre à jour partout où il apparaît.
     ProfilMaj(UtilisateurPublic),
     /// Tes contacts ou tes demandes ont changé : recharge la liste.

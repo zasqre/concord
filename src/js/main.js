@@ -29,7 +29,13 @@ import { initFil, fermerFil } from "./fil.js";
 import { initRecherche, rechercheOuverte, fermerRecherche } from "./recherche.js";
 import { initProfil, appliquerProfil, ouvrirProfil, profilOuvert, fermerProfil } from "./profil.js";
 import { initParametres, fermerReglages, reglagesOuverts } from "./parametres.js";
-import { initMp, chargerConversations, afficherVue } from "./mp.js";
+import { initMp, chargerConversations, afficherVue, envoyerTexteA } from "./mp.js";
+import { initMessagesPlus } from "./messages-plus.js";
+import { initEvenements, ouvrirEvenements } from "./evenements.js";
+import { initCommunautePlus } from "./communaute-plus.js";
+import { initVerrou } from "./verrou.js";
+import { initSortie } from "./sortie.js";
+import { viderMaintenant } from "./local.js";
 import { initAppel } from "./appel.js";
 import { debloquerAudio } from "./sons.js";
 import { initVocal, brancherVocal, demarrerVocal } from "./vocal.js";
@@ -70,15 +76,23 @@ function construireMot() {
   );
 }
 
+// Un seul passage de rideau à la fois : si un nouveau passage commence pendant qu'un autre se termine (déconnexion juste
+// après l'ouverture, par exemple), l'ancien est annulé, et ses animations annulées ne doivent pas faire échouer le nouveau.
+let rideauPassage = 0;
+
 async function rideauMontrer(mode) {
+  rideauPassage++;
+  rideau.getAnimations().forEach((a) => a.cancel());
   rideau.className = `rideau ${mode}`;
   injecterLogos(rideau); // on recrée le logo pour relancer son animation
   rideau.hidden = false;
-  await rideau.animate({ opacity: [0, 1] }, { duration: duree(260), fill: "forwards" }).finished;
+  await rideau.animate({ opacity: [0, 1] }, { duration: duree(260), fill: "forwards" }).finished.catch(() => {});
 }
 
 async function rideauCacher() {
-  await rideau.animate({ opacity: [1, 0] }, { duration: duree(450), easing: "ease" }).finished;
+  const passage = rideauPassage;
+  await rideau.animate({ opacity: [1, 0] }, { duration: duree(450), easing: "ease" }).finished.catch(() => {});
+  if (passage !== rideauPassage) return; // un autre passage a repris le rideau : c'est à lui de le lever
   rideau.hidden = true;
   rideau.getAnimations().forEach((a) => a.cancel());
 }
@@ -162,6 +176,7 @@ async function deconnecter({ message = "" } = {}) {
     fermerRecherche(false);
     F.vider();
     F.viderCache();
+    await viderMaintenant().catch(() => {}); // brouillons et messages programmés : écrits avant de fermer la session
     await cmd("deconnecter").catch(() => {}); // même si le serveur ne répond pas, on oublie la session ici
     await passer(async () => {
       D.reinitialiser();
@@ -292,6 +307,13 @@ async function demarrer() {
   initAdmin();
   initMembres();
   initMp();
+  initMessagesPlus();
+  initEvenements();
+  initCommunautePlus();
+  crochets.deconnecter = deconnecter;
+  initVerrou();
+  initSortie({ envoyerMessagePrive: (uid, texte) => envoyerTexteA(uid, texte) });
+  crochets.ouvrirEvenements = () => ouvrirEvenements();
   initPersonnes();
   initAppel();
   debloquerAudio();

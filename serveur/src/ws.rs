@@ -271,8 +271,8 @@ fn traiter(e: &E, uid: &str, pseudo: &str, conn: u64, cmd: CommandeWs) -> Res<Op
             voix::quitter(e, uid, conn);
             Ok(None)
         }
-        CommandeWs::VoixEtat { muet, sourd, camera, ecran } => {
-            voix::maj_etat(e, uid, conn, muet, sourd, camera, ecran)?;
+        CommandeWs::VoixEtat { muet, sourd, camera, ecran, main } => {
+            voix::maj_etat(e, uid, conn, voix::EtatDemande { muet, sourd, camera, ecran, main })?;
             Ok(None)
         }
         CommandeWs::VoixCouper { salon_id, utilisateur_id, muet } => {

@@ -14,12 +14,13 @@ import { iconeEl } from "./icones.js";
 import * as D from "./donnees.js";
 import { cmd, api, phrase } from "./reseau.js";
 import { crochets } from "./chat.js";
-import { prefs } from "./reglages.js";
-import { confirmer } from "./modale.js";
+import { prefs, enregistrerPrefs } from "./reglages.js";
+import { confirmer, ouvrirModale } from "./modale.js";
 import { contexteAudio, sonnerie, arreterSonnerie, jouer, modeAudioSysteme } from "./sons.js";
 import { montrer as montrerPanneau } from "./telephone.js";
 import { contraintesMicro, contraintesCamera, erreurMedia, medias } from "./peripheriques.js";
 import { estIos } from "./plateforme.js";
+import { enregistrementPossible, demarrerEnregistrement, garderEnregistrement } from "./enregistrement.js";
 
 const { etat, PERMS } = D;
 const SIGNAL_MAX = 15000; // le serveur refuse plus de 16 Kio
@@ -81,6 +82,7 @@ function signalValide(m) {
   }
   if (m.k === "ice") return m.c === null || (m.c && typeof m.c === "object" && typeof m.c.candidate === "string" && m.c.candidate.length < 1000);
   if (m.k === "etat") return ["muet", "sourd", "camera", "ecran"].every((c) => typeof m[c] === "boolean");
+  if (m.k === "enreg") return ["demande", "accepte", "refuse", "stop"].includes(m.a);
   return false;
 }
 
@@ -230,6 +232,8 @@ async function traiterSignal(p, de, donnees) {
     } else if (donnees.k === "etat" && appel.genre === "mp") {
       p.dist = { muet: donnees.muet, sourd: donnees.sourd, camera: donnees.camera, ecran: donnees.ecran };
       majTuile(de);
+    } else if (donnees.k === "enreg" && appel.genre === "mp" && de === appel.avec) {
+      surEnregistrement(donnees.a);
     }
   } catch (e) {
     console.warn("signal :", e);
@@ -261,7 +265,7 @@ function miseAJourMicro() {
 async function diffuserEtat() {
   if (!appel) return;
   const e = { muet: appel.muet || appel.sourd, sourd: appel.sourd, camera: Boolean(appel.cameraFlux), ecran: Boolean(appel.ecranFlux) };
-  if (appel.genre === "salon") cmd("ws", { t: "voix_etat", d: e }).catch(() => {});
+  if (appel.genre === "salon") cmd("ws", { t: "voix_etat", d: { ...e, main: Boolean(appel.main) } }).catch(() => {});
   else appel.pairs.forEach((p, uid) => envoyerSignal(uid, { k: "etat", ...e }));
 }
 
@@ -340,6 +344,179 @@ async function basculerEcran() {
 
 const arreterFlux = (f) => f?.getTracks().forEach((t) => t.stop());
 
+/* =========================================================
+   Main levée (salon vocal), réduction du bruit
+   ========================================================= */
+function basculerMain() {
+  if (!appel || appel.genre !== "salon") return;
+  appel.main = !appel.main;
+  diffuserEtat();
+  majControles();
+  majTuile(etat.moi.id);
+  toast(appel.main ? "Main levée : les autres le voient." : "Main baissée.");
+}
+
+/** Allume ou coupe la réduction du bruit, tout de suite (sans quitter l'appel) et pour les prochains appels. */
+async function basculerBruit() {
+  prefs.audio.bruit = !prefs.audio.bruit;
+  enregistrerPrefs();
+  const piste = appel?.micro?.getAudioTracks()[0];
+  if (piste?.applyConstraints) {
+    try { await piste.applyConstraints({ noiseSuppression: prefs.audio.bruit, echoCancellation: true, autoGainControl: true }); }
+    catch { /* ce micro ne sait pas le changer en direct : ce sera pris en compte à l'appel suivant */ }
+  }
+  majControles();
+  toast(prefs.audio.bruit ? "Réduction du bruit activée." : "Réduction du bruit coupée.");
+}
+
+/* =========================================================
+   Enregistrer un appel direct (avec l'accord de l'autre personne)
+   =========================================================
+   La demande, l'accord, le refus et l'arrêt passent par le canal de coordination de l'appel (jamais par le serveur).
+   Seul le son est enregistré, sur l'appareil de la personne qui a demandé. Tant que ça enregistre, un bandeau rouge reste
+   affiché chez les DEUX personnes, et chacune peut l'arrêter quand elle veut (retirer son accord). */
+const DELAI_DEMANDE_ENREG_MS = 60_000;
+
+function majBandeauEnreg() {
+  const e = appel?.enreg;
+  const actif = e?.etat === "en-cours";
+  const b = $("#appel-enreg-bandeau");
+  if (b) {
+    b.hidden = !actif;
+    if (actif) {
+      $("#appel-enreg-texte").textContent = e.moi ? "Tu enregistres cet appel (le son seulement)." : `${nom(appel.avec)} enregistre cet appel (le son seulement).`;
+      $("#appel-enreg-stop").textContent = e.moi ? "Arrêter" : "Retirer mon accord";
+    }
+  }
+  $("#barre-vocale")?.classList.toggle("enregistre", actif);
+  if (appel) majBarre();
+}
+
+function oublierDemandeEnreg(a) {
+  clearTimeout(a.enreg?.delai);
+  a.enreg?.modale?.fermer({ force: true });
+}
+
+async function basculerEnregistrement() {
+  if (!appel || appel.genre !== "mp") return;
+  const e = appel.enreg?.etat;
+  if (e === "en-cours") return arreterEnregistrement(true);
+  if (e === "demande-envoyee") {
+    oublierDemandeEnreg(appel);
+    appel.enreg = null;
+    envoyerSignal(appel.avec, { k: "enreg", a: "stop" });
+    majControles();
+    return;
+  }
+  if (e) return;
+  if (!appel.autrePresent) { toast("Attends que l'autre personne soit dans l'appel."); return; }
+  const a = appel;
+  const ok = await confirmer({
+    titre: "Enregistrer cet appel ?",
+    texte: `${nom(a.avec)} doit d'abord accepter. Seul le son est enregistré, et le fichier reste sur ton appareil (dossier Téléchargements). Un bandeau rouge reste affiché chez vous deux tant que ça enregistre, et chacun peut l'arrêter à tout moment. Préviens aussi les personnes présentes à côté de toi.`,
+    ok: "Demander l'accord",
+  });
+  if (!ok || appel !== a || a.enreg || !a.autrePresent) return;
+  a.enreg = { etat: "demande-envoyee", delai: setTimeout(() => {
+    if (appel !== a || a.enreg?.etat !== "demande-envoyee") return;
+    a.enreg = null;
+    envoyerSignal(a.avec, { k: "enreg", a: "stop" });
+    majControles();
+    toast(`${nom(a.avec)} n'a pas répondu : pas d'enregistrement.`);
+  }, DELAI_DEMANDE_ENREG_MS) };
+  envoyerSignal(a.avec, { k: "enreg", a: "demande" });
+  majControles();
+  toast(`Demande envoyée à ${nom(a.avec)}.`);
+}
+
+/** Ce que l'autre personne nous dit au sujet de l'enregistrement. */
+function surEnregistrement(a) {
+  if (!appel || appel.genre !== "mp") return;
+  const e = appel.enreg;
+  const avec = appel.avec;
+  if (a === "demande") {
+    if (e) { envoyerSignal(avec, { k: "enreg", a: "refuse" }); return; } // déjà une demande ou un enregistrement en cours
+    const courant = appel;
+    courant.enreg = { etat: "demande-recue" };
+    let repondu = false;
+    const repondre = (accepte) => {
+      if (repondu) return;
+      repondu = true;
+      if (appel !== courant || courant.enreg?.etat !== "demande-recue") return;
+      if (accepte) {
+        courant.enreg = { etat: "en-cours", moi: false };
+        envoyerSignal(avec, { k: "enreg", a: "accepte" });
+        toast("Tu as accepté : un bandeau rouge reste affiché pendant l'enregistrement.");
+      } else {
+        courant.enreg = null;
+        envoyerSignal(avec, { k: "enreg", a: "refuse" });
+      }
+      majControles();
+    };
+    ouvrirModale({
+      titre: `${nom(avec)} veut enregistrer l'appel`, classe: "modale-accueil", verrouillee: true,
+      contenu(corps, m) {
+        courant.enreg.modale = m;
+        corps.append(
+          el("p", { classe: "modale-texte", texte: "Seul le son serait enregistré, sur son appareil. Un bandeau rouge reste affiché chez vous deux, et tu peux retirer ton accord à tout moment." }),
+          el("div", { classe: "modale-actions" },
+            el("button", { type: "button", classe: "bouton secondaire", id: "enreg-refuser", texte: "Refuser", onClick: () => { repondre(false); m.fermer({ force: true }); } }),
+            el("button", { type: "button", classe: "bouton", id: "enreg-accepter", texte: "Accepter", onClick: () => { repondre(true); m.fermer({ force: true }); } })));
+      },
+      surFermeture: () => repondre(false),
+    });
+    majControles();
+  } else if (a === "accepte" && e?.etat === "demande-envoyee") {
+    clearTimeout(e.delai);
+    const p = appel.pairs.get(avec);
+    try {
+      const rec = demarrerEnregistrement([appel.micro, p?.fluxAudio]);
+      appel.enreg = { etat: "en-cours", moi: true, rec };
+      toast("Enregistrement démarré.");
+    } catch (err) {
+      appel.enreg = null;
+      envoyerSignal(avec, { k: "enreg", a: "stop" });
+      toast("Impossible de démarrer l'enregistrement sur cet appareil.");
+    }
+    majControles();
+  } else if (a === "refuse" && e?.etat === "demande-envoyee") {
+    clearTimeout(e.delai);
+    appel.enreg = null;
+    toast(`${nom(avec)} a refusé l'enregistrement.`);
+    majControles();
+  } else if (a === "stop") {
+    if (e?.etat === "demande-recue") { const m = e.modale; appel.enreg = null; m?.fermer({ force: true }); majControles(); }
+    else if (e?.etat === "en-cours") {
+      if (e.moi) { toast(`${nom(avec)} a retiré son accord : l'enregistrement s'arrête.`); finirEnregistrement(appel, false); }
+      else { appel.enreg = null; toast("L'enregistrement est arrêté."); majControles(); }
+    }
+  }
+}
+
+/** Arrête l'enregistrement en cours (que je fasse l'enregistrement ou non) et le dit à l'autre. */
+function arreterEnregistrement(prevenir) {
+  if (appel?.enreg?.etat === "en-cours") finirEnregistrement(appel, prevenir);
+}
+
+/** Termine l'enregistrement de l'appel `a` ; si c'est moi qui enregistrais, le fichier est gardé dans « Téléchargements ». */
+async function finirEnregistrement(a, prevenir) {
+  const e = a.enreg;
+  if (!e) return;
+  oublierDemandeEnreg(a);
+  a.enreg = null;
+  if (appel === a) { majControles(); }
+  if (prevenir && e.etat === "en-cours") envoyerSignal(a.avec, { k: "enreg", a: "stop" });
+  if (e.etat !== "en-cours" || !e.moi || !e.rec) return;
+  const blob = await e.rec.arreter();
+  if (!blob) { toast("L'enregistrement était vide : rien n'a été gardé."); return; }
+  try {
+    const chemin = await garderEnregistrement(blob, nom(a.avec), e.rec.type);
+    toast(`Enregistrement gardé : ${chemin}`, 9000);
+  } catch (err) {
+    toast(`L'enregistrement n'a pas pu être gardé : ${phrase(err)}`, 9000);
+  }
+}
+
 async function ouvrirMicro() {
   if (!medias()) throw Object.assign(new Error("indisponible"), { name: "NotFoundError" });
   return navigator.mediaDevices.getUserMedia({ audio: contraintesMicro() });
@@ -388,14 +565,14 @@ function tuileMuette(uid) {
 /** Ce que l'on sait de quelqu'un : par le serveur (salon) ou par ses signaux (appel direct). */
 function infoParticipant(uid) {
   if (uid === etat.moi.id) {
-    return { muet: appel.muet || appel.sourd || !appel.micro, sourd: appel.sourd, camera: Boolean(appel.cameraFlux), ecran: Boolean(appel.ecranFlux), muet_force: appel.mueteForce };
+    return { muet: appel.muet || appel.sourd || !appel.micro, sourd: appel.sourd, camera: Boolean(appel.cameraFlux), ecran: Boolean(appel.ecranFlux), muet_force: appel.mueteForce, main: Boolean(appel.main) };
   }
   if (appel.genre === "salon") {
     const x = (etat.voix.get(appel.salonId) ?? []).find((p) => p.utilisateur_id === uid);
-    return { muet: Boolean(x?.muet), sourd: Boolean(x?.sourd), camera: Boolean(x?.camera), ecran: Boolean(x?.ecran), muet_force: Boolean(x?.muet_force) };
+    return { muet: Boolean(x?.muet), sourd: Boolean(x?.sourd), camera: Boolean(x?.camera), ecran: Boolean(x?.ecran), muet_force: Boolean(x?.muet_force), main: Boolean(x?.main_levee) };
   }
   const d = appel.pairs.get(uid)?.dist ?? {};
-  return { muet: Boolean(d.muet), sourd: Boolean(d.sourd), camera: Boolean(d.camera), ecran: Boolean(d.ecran), muet_force: false };
+  return { muet: Boolean(d.muet), sourd: Boolean(d.sourd), camera: Boolean(d.camera), ecran: Boolean(d.ecran), muet_force: false, main: false };
 }
 
 function creerTuile(uid) {
@@ -436,11 +613,13 @@ function majTuile(uid) {
   t.avatar.hidden = video && !t.video.hidden;
   t.nom.textContent = `${nom(uid)}${x.ecran ? " · écran" : ""}`;
   t.icones.replaceChildren(
+    ...(x.main ? [Object.assign(iconeEl("main"), { title: "Main levée" })] : []),
     ...(x.sourd ? [iconeEl("casque_barre")] : x.muet || x.muet_force ? [iconeEl("micro_barre")] : []));
+  t.racine.classList.toggle("main-levee", x.main);
   const texte = x.muet_force ? "Micro coupé par la modération" : p?.etatLien === "echec" ? "Connexion impossible" : p?.etatLien === "coupure" ? "Reconnexion…" : "";
   t.etat.textContent = texte;
   t.etat.hidden = !texte;
-  t.racine.setAttribute("aria-label", `${nom(uid)}${x.muet ? ", micro coupé" : ""}${x.camera ? ", caméra active" : ""}${x.ecran ? ", partage son écran" : ""}`);
+  t.racine.setAttribute("aria-label", `${nom(uid)}${x.main ? ", main levée" : ""}${x.muet ? ", micro coupé" : ""}${x.camera ? ", caméra active" : ""}${x.ecran ? ", partage son écran" : ""}`);
   if (appel.analyseurs.get(uid) && tuileMuette(uid)) t.racine.classList.remove("parle");
 }
 
@@ -478,6 +657,11 @@ function majControles() {
   const ecranPossible = Boolean(navigator.mediaDevices?.getDisplayMedia);
   regler("#appel-ecran", x.ecran, x.ecran ? "Arrêter le partage d'écran" : ecranPossible ? "Partager mon écran" : "Partager mon écran (indisponible sur ce téléphone)", droitsSalon !== null && !D.peut(droitsSalon, PERMS.PARTAGE_ECRAN));
   $("#appel-ecran", c)?.classList.toggle("indisponible", !ecranPossible);
+  regler("#appel-main", x.main, x.main ? "Baisser la main" : "Lever la main pour demander la parole");
+  regler("#appel-bruit", prefs.audio.bruit, prefs.audio.bruit ? "Réduction du bruit : activée (cliquer pour la couper)" : "Réduction du bruit : coupée (cliquer pour l'activer)");
+  const e = appel.enreg?.etat;
+  regler("#appel-enreg", e === "en-cours" || e === "demande-envoyee", e === "en-cours" ? "Arrêter l'enregistrement" : e === "demande-envoyee" ? "Annuler la demande d'enregistrement" : "Enregistrer l'appel (avec l'accord de l'autre personne)", e === "demande-recue");
+  majBandeauEnreg();
 }
 
 /** Ce qu'on dit pendant qu'on est seul dans un appel direct. */
@@ -500,6 +684,7 @@ function texteCompte() {
 function majAttente() {
   if (!appel || appel.genre !== "mp") return;
   if (!appel.autrePresent && performance.now() - appel.debut > DELAI_SONNERIE_MS) arreterSonnerie();
+  if (appel.enreg && !appel.autrePresent) finirEnregistrement(appel, true); // l'autre est parti : plus d'enregistrement
   const t = $("#appel-attente-texte"), c = $("#appel-compte");
   if (t) t.textContent = libelleAttente();
   if (c) c.textContent = texteCompte();
@@ -526,7 +711,7 @@ function majBarre() {
     ? (appel.dejaEuQuelquun ? "En attente de retour" : appel.horsLigne ? "Pas connecté·e" : performance.now() - appel.debut > DELAI_SONNERIE_MS ? "Sans réponse" : "Ça sonne…") + compte
     : lien.some((p) => p.etatLien === "echec") ? "Connexion impossible" : lien.some((p) => p.etatLien === "coupure") ? "Reconnexion…" : lien.some((p) => p.etatLien === "connexion") ? "Connexion…" : appel.etat === "en-cours" ? "Connecté" : appel.etat === "sonne-sortant" ? "Ça sonne…" : "Connexion…";
   $("#barre-vocale-titre").textContent = appel.genre === "mp" ? `Appel : ${nom(appel.avec)}` : probleme === "Connecté" ? "Vocal connecté" : probleme;
-  $("#barre-vocale-sous").textContent = appel.genre === "mp" ? probleme : `${titre} · ${D.communauteDuSalon(appel.salonId)?.nom ?? ""}`;
+  $("#barre-vocale-sous").textContent = (appel.genre === "mp" ? probleme : `${titre} · ${D.communauteDuSalon(appel.salonId)?.nom ?? ""}`) + (appel.enreg?.etat === "en-cours" ? " · ● Enregistrement" : "");
   $("#barre-vocale").dataset.etat = probleme === "Connecté" ? "ok" : probleme === "Connexion impossible" ? "echec" : "attente";
   $("#barre-vocale-quitter").title = $("#barre-vocale-quitter").ariaLabel = "Quitter l'appel";
 }
@@ -541,6 +726,9 @@ function dessinerAppel() {
     el("header", { classe: "appel-tete" },
       el("div", {}, el("h2", { texte: titre }), el("p", { classe: "doux", texte: sous })),
       el("button", { type: "button", classe: "bouton-rond", id: "appel-reduire", title: "Revenir aux messages", "aria-label": "Revenir aux messages", onClick: masquerAppel }, iconeEl("reduire"))),
+    el("div", { classe: "appel-enreg-bandeau", id: "appel-enreg-bandeau", role: "status", hidden: true },
+      el("span", { classe: "appel-enreg-point", "aria-hidden": "true" }), el("span", { id: "appel-enreg-texte" }),
+      el("button", { type: "button", classe: "bouton petit secondaire", id: "appel-enreg-stop", onClick: () => arreterEnregistrement(true), texte: "Arrêter" })),
     el("div", { classe: "appel-grille" },
       attente ? el("div", { classe: "appel-attente" }, avatar(nom(appel.avec) === "Toi" ? "?" : D.pseudoDe(appel.avec), 0, appel.avec), el("strong", { texte: D.nomAffiche(appel.avec, D.pseudoDe(appel.avec)) }), el("span", { classe: "doux", id: "appel-attente-texte", texte: libelleAttente() }), el("span", { classe: "appel-compte", id: "appel-compte", texte: texteCompte() })) : null),
     el("div", { classe: "appel-controles" },
@@ -548,6 +736,9 @@ function dessinerAppel() {
       bouton("appel-casque", "casque", basculerSourd),
       bouton("appel-camera", "camera_barre", basculerCamera),
       bouton("appel-ecran", "ecran", basculerEcran),
+      appel.genre === "salon" ? bouton("appel-main", "main", basculerMain) : null,
+      bouton("appel-bruit", "etincelle", basculerBruit),
+      appel.genre === "mp" && enregistrementPossible() ? bouton("appel-enreg", "enregistrer", basculerEnregistrement) : null,
       bouton("appel-raccrocher", "raccrocher", () => terminer(), "raccrocher")));
   const rac = $("#appel-raccrocher");
   if (rac) rac.title = rac.ariaLabel = appel.genre === "mp" ? "Quitter l'appel" : "Quitter le salon vocal";
@@ -596,6 +787,7 @@ function nettoyer({ prevenir = true, message = "" } = {}) {
   clearInterval(minuteurAttente);
   clearTimeout(minuteurReseau);
   modeAudioSysteme("playback");
+  if (a.enreg) finirEnregistrement(a, prevenir); // garde le fichier (ou retire la demande) ; l'autre personne est prévenue
   if (prevenir) {
     if (a.genre === "salon") cmd("ws", { t: "voix_quitter" }).catch(() => {});
     else if (a.appelId) cmd("ws", { t: "appel_terminer", d: { appel_id: a.appelId } }).catch(() => {});
@@ -772,6 +964,9 @@ function surVoix(salonId) {
     for (const uid of appel.presents) if (!presents.has(uid)) jouer("depart");
   }
   appel.presents = presents;
+  const mains = new Set(liste.filter((p) => p.main_levee && p.utilisateur_id !== etat.moi.id).map((p) => p.utilisateur_id));
+  if (appel.mains) for (const uid of mains) if (!appel.mains.has(uid)) toast(`✋ ${D.pseudoDe(uid)} lève la main`);
+  appel.mains = mains;
   appel.mueteForce = Boolean(moi.muet_force);
   miseAJourMicro();
   for (const uid of [...appel.pairs.keys()]) if (!presents.has(uid)) fermerPair(uid);

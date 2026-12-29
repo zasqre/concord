@@ -29,6 +29,16 @@ Ces points de la liste d'origine sont **faits et testés** :
 * Appeler quelqu'un de hors ligne (appel manqué livré à sa prochaine connexion) ; quitter un appel sans le couper pour les autres, coupure automatique après 5 minutes sans personne.
 * Bouton « Paramètres » visible (engrenage) sur la communauté, avec point rouge s'il y a des signalements.
 
+### Fait dans la 0.5.0
+
+* **Bots importables, avec vérification** : manifeste analysé par le serveur, approbation par une personne, plafond de droits, liens limités aux sites déclarés, suspension, listes « vérifiés » et « interdits » du propriétaire du serveur ; bots intégrés « Bienvenue » et « Rappels » ([BOTS.md](BOTS.md)).
+* **Messages** : messages privés éphémères (1 heure, 1 jour, 1 semaine), envoyer plus tard, brouillons par salon et par conversation, conversations et messages épinglés (messages privés), sondages, transférer un message, emojis personnalisés par communauté.
+* **Communautés** : événements avec « j'y vais » et rappel, rôles automatiques (au bout de N jours, à l'arrivée), accueil guidé, tableau de bord de l'administrateur (7 derniers jours).
+* **Appels** : lever la main dans un salon vocal, réduction de bruit activable en direct, **enregistrement d'un appel à deux avec l'accord de l'autre** (bandeau rouge des deux côtés, fichier gardé sur l'appareil, jamais envoyé).
+* **Sécurité** : **verrou de l'appli par code** (4 à 8 chiffres, pause croissante après 5 erreurs, voile immédiat au retour dans l'appli) ; **code de sécurité** d'une conversation privée à comparer (le cadenas, déjà là) ; **export d'une conversation privée** en fichier texte.
+* **Hors ligne** : un message écrit sans réseau attend sur l'appareil et part seul au retour (voir `ARCHITECTURE.md`), sans doublon.
+* **Statut** : phrases toutes faites dont « Joue à… », à choisir soi-même (Concord ne regarde jamais à quoi tu joues).
+
 ## Ce qu'il reste à faire avant d'inviter du monde
 
 1. **Signature et notarisation Apple** (compte développeur à ~99 €/an) : sans elles, chaque personne
@@ -44,6 +54,7 @@ Ces points de la liste d'origine sont **faits et testés** :
 7. **Notifications quand l'appli est fermée** : impossible sans passer par les services de notification d'Apple /
    Microsoft (comptes développeur, et un serveur qui leur envoie le message, donc une fuite de métadonnées
    à discuter). Aujourd'hui, la bulle apparaît tant que l'application est ouverte, même en arrière‑plan.
+   **Rien n'est codé pour l'instant** : la marche à suivre est dans `docs/IPHONE.md` (« Ce qui demande un compte Apple payant »).
 
 ## Idées issues du RGPD et des fichiers
 
@@ -60,7 +71,6 @@ Ces points de la liste d'origine sont **faits et testés** :
 * **Commandes `/` et boutons dans les messages** pour les bots, et **webhooks entrants** (un site qui poste dans un salon).
 * **Catégories de salons** (regrouper, replier) et **salons réservés par rôle** plus faciles à régler (aujourd'hui : « Permissions du salon »).
 * **Rôles qui retirent** un droit (aujourd'hui les droits des rôles ne font que s'additionner ; la restriction passe par les droits d'un salon).
-* **Emojis et autocollants** propres à une communauté, **bannière de communauté**.
 * **Thème personnalisé** : choisir ses propres couleurs, et **importer / exporter** un thème.
 * **Liste d'amis plus riche** : groupes de contacts, « me contacter seulement via mes contacts » (déjà vrai pour les MP ; manque un réglage pour la recherche par pseudo).
 
@@ -68,22 +78,17 @@ Ces points de la liste d'origine sont **faits et testés** :
 
 * **Double authentification (TOTP)** pour les comptes administrateurs au moins.
 * **Vérification d'appareils** : afficher un code pour confirmer un nouvel appareil depuis un ancien.
+* **Face ID / Touch ID** pour le verrou de l'appli : demande un plugin natif et un appareil réel (aujourd'hui : code à saisir).
 * **Sauvegarde chiffrée des clés des MP** (protégée par une phrase secrète) pour retrouver son historique.
 * **Détection de connexion inhabituelle** (nouvelle adresse IP → prévenir sur les autres appareils).
-* **Verrouillage de l'application** au démarrage (Touch ID / code).
-* **Messages éphémères** : s'effacent après 1 h / 1 jour / 7 jours, dans les salons et les MP.
 
 ## Confort de discussion
 
 * **Mentions** `@pseudo`, `@rôle`, `@everyone`, avec complétion pendant qu'on tape.
-* **Messages épinglés** et **messages enregistrés** (se parler à soi‑même).
 * **MP de groupe** (aujourd'hui : un contre un).
 * **Aperçu de liens** (fait côté application, jamais côté serveur, pour ne pas révéler l'adresse IP).
 * **Mise en forme** (gras, code, citations) et **emojis personnalisés** par communauté.
-* **Messages vocaux** (enregistrer un petit son et l'envoyer).
-* **Sondages** dans un salon.
 * **Salons « annonces »** et **forums** (un fil par sujet).
-* **Statut d'activité** (« en train de jouer à… »), à activer volontairement.
 
 ## Appels
 
@@ -92,22 +97,23 @@ Ces points de la liste d'origine sont **faits et testés** :
 * **Appels qui sonnent même appli fermée** (iPhone : CallKit + notifications push VoIP, avec un petit service de
   push ; c'est la vraie réponse à « ça ne sonne pas sur téléphone »).
 * **Messages vocaux** : vitesse de lecture (1,5×, 2×), forme d'onde, « maintenir pour enregistrer » comme sur les messageries mobiles.
+* **Mode hors ligne complet** : ouvrir l'appli et lire ses messages sans réseau (aujourd'hui : l'appli a besoin du serveur pour démarrer ; seule l'écriture hors ligne est gardée).
+* **Partager vers Concord** depuis Photos ou Safari : demande une extension native dans Xcode (voir `docs/IPHONE.md`).
 * **Transcription locale** des messages vocaux (modèle Whisper tournant sur l'appareil, rien ne part).
 * **Vrai partage d'écran sur Mac** avec une capture native (ScreenCaptureKit) pilotée depuis Rust.
-* **Suppression de bruit** du micro (RNNoise) et **annulation d'écho** réglable.
+* **Enregistrement des appels de groupe** (aujourd'hui : à deux seulement, avec l'accord de l'autre).
 * **Appels de groupe plus grands** avec un SFU (un serveur qui relaie, type LiveKit) au lieu du maillage,
   pour dépasser ~6–8 personnes.
 * **Salon « scène »** : quelques intervenants, un public qui écoute.
 * **Raccourci clavier pour couper le micro** même quand la fenêtre n'est pas au premier plan.
-* **Enregistrement** d'un appel, avec prévenance de tous les participants.
 
 ## Administration
 
 * **Modèles de communauté** (créer en un clic salons + rôles types).
 * **Automodération** : mots interdits, limite de liens pour les nouveaux, ralentissement d'un salon.
 * **Rôles temporaires** et **sourdine programmée** (déjà possible ; reste l'interface de durée).
-* **Tableau de bord du propriétaire d'instance** : nombre de comptes, espace disque, version, état des sauvegardes, demandes RGPD en cours.
 * **Mises à jour automatiques du serveur** (comme celles de l'application).
+* **Tableau de bord du propriétaire du serveur** (comptes, espace disque, sauvegardes, demandes RGPD) : celui de la 0.5.0 est par communauté.
 
 ## Si tu veux aller plus loin que le Raspberry Pi
 

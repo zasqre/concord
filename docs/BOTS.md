@@ -73,6 +73,58 @@ Un bot reçoit aussi ses propres messages : ignore ceux dont `auteur_id` est le 
 - **Journal** : la création, la suppression et le changement de jeton d'un bot sont inscrits dans le journal de la communauté.
 - **Données personnelles** : si le bot garde des messages ou des pseudos, c'est un traitement de données. La personne qui l'installe en est responsable ; voir `docs/RGPD.md`.
 
+## Importer un bot (avec vérification)
+
+Un bot qu'on n'a pas écrit soi-même s'**importe** : on ne lui fait jamais confiance sur parole. Le chemin est toujours le même.
+
+1. **Un manifeste** : un petit fichier JSON (8 Ko au plus) qui décrit le bot. Rien n'est téléchargé ni exécuté par le serveur : un manifeste n'est que du texte, qu'il analyse.
+2. **Une analyse automatique** du serveur, qui donne un niveau de risque (*faible*, *moyen*, *élevé* ou *refusé*) et une liste de remarques (*info*, *attention*, *danger*, *bloquant*).
+3. **Une personne** lit le rapport et approuve, en choisissant les droits qu'elle accepte. Elle peut refuser.
+4. Le bot n'a **jamais plus que ce plafond de droits**, et ne peut écrire de liens que vers les sites qu'il a déclarés. La personne peut le **suspendre** à tout moment (sa connexion est coupée aussitôt) puis le réactiver.
+
+Réglages de la communauté → **Bots** → *Importer un bot* : coller le manifeste, ou donner un lien `https://…` (Concord le télécharge **depuis ton ordinateur**, pas depuis le serveur, avec les mêmes garde-fous que l'analyse : https seulement, nom de domaine véritable, pas de réseau privé, 3 redirections et 10 secondes au plus).
+
+### Le manifeste
+
+```json
+{
+  "schema": "concord-bot/1",
+  "nom": "meteo",
+  "description": "Donne la météo à la demande.",
+  "auteur": "Camille",
+  "version": "1.2.0",
+  "page": "https://exemple.fr/meteo",
+  "confidentialite": "https://exemple.fr/meteo/vie-privee",
+  "droits": ["VOIR_SALON", "LIRE_HISTORIQUE", "ENVOYER_MESSAGES"],
+  "hotes": ["api.meteo-exemple.fr"],
+  "commandes": [{ "nom": "meteo", "description": "La météo d'une ville" }]
+}
+```
+
+Les champs inconnus sont refusés. `schema`, `nom`, `auteur` et `version` sont obligatoires. Au plus 5 `hotes` (les sites que le bot contacte ou vers lesquels il écrit des liens) et 20 `commandes`. Une `confidentialite` est demandée dès que le bot parle à un site extérieur.
+
+### Ce que l'analyse refuse ou signale
+
+- **Refusé (bloquant)** : format inconnu ; nom invalide, déjà pris, ou qui imite l'équipe (« Admin », « Support », « 4dm1n »… même écrit avec des chiffres à la place des lettres) ; adresse qui n'est pas en `https`, qui contient un identifiant, une adresse IP, un réseau privé (`.local`, `.lan`, `localhost`…), un nom en `xn--` (lettres qui en imitent d'autres), ou un **raccourcisseur** (`bit.ly`…) qui cache la vraie destination ; manifeste interdit par la personne qui gère le serveur.
+- **Danger** : droits de modération (supprimer des messages, exclure, bannir, mettre en sourdine : seul un administrateur peut les accorder à un bot) ; mots d'hameçonnage dans le nom ou la description (« mot de passe », « carte bancaire », « giveaway »…).
+- **Jamais accordés à un bot importé**, quoi que dise le manifeste : administrateur, gérer les rôles, la communauté, les bots, les salons, voir le journal, créer des invitations.
+- **Ignorés** (sans sens pour un programme) : voix, vidéo, partage d'écran, surnom.
+- Un bot qui écrit est limité à 30 messages par minute, et ses liens ne peuvent mener qu'aux sites qu'il a déclarés.
+
+### Les listes de la personne qui gère le serveur
+
+Le propriétaire du serveur (le premier compte) tient deux listes, par **empreinte** du manifeste (un calcul qui change si une seule lettre change) :
+
+- **Vérifiés** : un manifeste lu et approuvé ; l'analyse le signale comme tel. Changer le moindre caractère annule la vérification.
+- **Interdits** : le manifeste ne peut plus être importé, et les bots déjà créés avec lui sont **suspendus partout**.
+
+### Bots intégrés : « Bienvenue » et « Rappels »
+
+Deux bots n'ont rien à importer : ils sont écrits dans le serveur lui-même, n'ont pas de jeton et ne peuvent faire que ce qu'ils font.
+
+- **Bienvenue** : écrit un petit message dans un salon quand quelqu'un rejoint (`{pseudo}` est remplacé par son nom).
+- **Rappels** : `/rappel 10m boire de l'eau` dans un salon ; le bot confirme, puis rappelle au bon moment (de 1 minute à 30 jours, 20 rappels par personne).
+
 ## Ce qui n'existe pas (encore)
 
 Pas de commandes à barre oblique ni de boutons de messages (`/commande`), pas de webhooks entrants, pas de bibliothèque officielle. Le bot lit les événements et appelle l'API ; c'est volontairement simple. Ces idées sont dans `docs/IDEES.md`.

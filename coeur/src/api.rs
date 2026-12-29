@@ -194,6 +194,34 @@ impl Api {
         Ok((g.unwrap_or_else(|| "application/octet-stream".into()), octets))
     }
 
+    // ── émojis personnalisés d'une communauté ──
+    /// Un nom d'émoji : minuscules, chiffres et tiret bas, de 2 à 24 caractères (rien d'autre ne passe dans une adresse).
+    pub fn nom_emoji_sur(nom: &str) -> Res<&str> {
+        if (2..=24).contains(&nom.chars().count()) && nom.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+            Ok(nom)
+        } else {
+            Err(Erreur::Invalide("Nom d'émoji : 2 à 24 minuscules, chiffres ou tirets bas.".into()))
+        }
+    }
+
+    pub async fn envoyer_emoji(&self, communaute: &str, nom: &str, octets: Vec<u8>) -> Res<Value> {
+        let chemin = format!("/communautes/{}/emojis/{}", id_sur(communaute)?, Self::nom_emoji_sur(nom)?);
+        let r = self
+            .requete(Method::PUT, &chemin)?
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(Duration::from_secs(60))
+            .body(octets);
+        let (_, rep) = self.lire(r, REPONSE_MAX).await?;
+        serde_json::from_slice(&rep).map_err(|_| Erreur::Reseau("réponse du serveur inattendue".into()))
+    }
+
+    pub async fn lire_emoji(&self, communaute: &str, id: &str) -> Res<(String, Vec<u8>)> {
+        let chemin = format!("/communautes/{}/emojis/{}", id_sur(communaute)?, id_sur(id)?);
+        let r = self.requete(Method::GET, &chemin)?.timeout(Duration::from_secs(30));
+        let (g, octets) = self.lire(r, IMAGE_LECTURE_MAX).await?;
+        Ok((g.unwrap_or_else(|| "application/octet-stream".into()), octets))
+    }
+
     // ── RGPD ──
     pub async fn politique(&self) -> Res<Confidentialite> {
         self.type_json::<Confidentialite>(Method::GET, "/confidentialite", None::<&()>).await

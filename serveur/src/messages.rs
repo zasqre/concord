@@ -115,6 +115,26 @@ fn sceller(e: &E, id: &str, salon: &str, texte: &str) -> Res<([u8; 24], Vec<u8>)
     })
 }
 
+/// Publie un message au nom de `auteur` SANS contrôle de droits : c'est le serveur lui-même qui parle
+/// (bots intégrés, messages programmés dont les droits ont été revérifiés, sondages).
+pub(crate) fn publier(e: &E, auteur: &str, salon: &str, texte: &str) -> Res<Message> {
+    let msg = e.db.transaction(|tx| publier_dans(e, tx, auteur, salon, texte))?;
+    let dest = e.en_ligne_voyant_salon(salon)?;
+    e.diffuser(&dest, &Evenement::MessageCree(msg.clone()));
+    Ok(msg)
+}
+
+/// Comme `publier`, dans une transaction déjà ouverte (sans diffusion : à faire après).
+pub(crate) fn publier_dans(e: &E, tx: &Connection, auteur: &str, salon: &str, texte: &str) -> Res<Message> {
+    let id = nouvel_id();
+    let (nonce, chiffre) = sceller(e, &id, salon, texte)?;
+    tx.execute(
+        "INSERT INTO messages (id, salon_id, auteur_id, nonce, chiffre, cree_le) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![id, salon, auteur, nonce.to_vec(), chiffre, maintenant_ms()],
+    )?;
+    lecteurs::message(tx, &e.cle, &id)?.ok_or_else(Erreur::interne)
+}
+
 pub async fn envoyer(
     State(e): State<E>,
     auth: Auth,
@@ -123,6 +143,10 @@ pub async fn envoyer(
 ) -> Res<(StatusCode, Json<Message>)> {
     let salon = valid::id(&salon)?.to_string();
     limite(&e, &format!("msg:{}", auth.id), e.cfg.limites.messages)?;
+    if auth.bot {
+        // Un programme ne peut pas inonder une communauté, quelle que soit la limite des personnes.
+        limite(&e, &format!("botmsg:{}", auth.id), (30, 60))?;
+    }
     if req.fichiers.len() > FICHIERS_PAR_MESSAGE_MAX {
         return Err(Erreur::invalide(format!("{FICHIERS_PAR_MESSAGE_MAX} fichiers au maximum par message.")));
     }
@@ -153,6 +177,9 @@ pub async fn envoyer(
         permissions::exiger_droit_salon(&a, ENVOYER_MESSAGES)?;
         hors_sourdine(&a)?;
         permissions::exiger_regles_acceptees(tx, &a.communaute_id, &auth.id)?;
+        if auth.bot {
+            crate::bots_import::controle_envoi_bot(tx, &auth.id, &texte)?;
+        }
 
         // Envoi répété (réseau instable) : on renvoie le message déjà enregistré.
         if let Some(n) = &req.nonce {
@@ -215,6 +242,9 @@ pub async fn envoyer(
     if !deja {
         let dest = e.en_ligne_voyant_salon(&salon)?;
         e.diffuser(&dest, &Evenement::MessageCree(msg.clone()));
+        if !auth.bot && msg.texte.starts_with("/rappel") {
+            crate::bots_integres::commande_rappel(&e, &salon, &auth.id, &msg.texte);
+        }
     }
     Ok((if deja { StatusCode::OK } else { StatusCode::CREATED }, Json(msg)))
 }
@@ -236,6 +266,10 @@ pub async fn modifier(
         }
         hors_sourdine(&a)?;
         permissions::exiger_droit_salon(&a, ENVOYER_MESSAGES)?;
+        let est_sondage: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM sondages WHERE message_id = ?1)", [&mid], |r| r.get::<_, i64>(0))? != 0;
+        if est_sondage {
+            return Err(Erreur::invalide("Un sondage ne se modifie pas : supprime-le et recommence."));
+        }
         let (nonce, chiffre) = sceller(&e, &mid, &salon, &texte)?;
         tx.execute(
             "UPDATE messages SET nonce = ?1, chiffre = ?2, modifie_le = ?3 WHERE id = ?4",

@@ -7,7 +7,10 @@ import * as D from "./donnees.js";
 import * as A from "./actions.js";
 import { confirmer } from "./modale.js";
 import * as F from "./fichiers.js";
+import { elementSondage } from "./sondages.js";
+import { avecEmojis } from "./emojis.js";
 import { ouvrirSignalement } from "./signalements.js";
+import { envoyerOuGarder, nouveauNonce } from "./sortie.js";
 
 export { iconeEl };
 export const etat = D.etat;
@@ -56,7 +59,8 @@ export function contenuTexte(texte) {
     fin = debut + 1 + nom.length;
   }
   if (fin < texte.length) noeuds.push(texte.slice(fin));
-  return noeuds.length ? noeuds : [texte];
+  // Dans une communauté, « :nom: » devient l'émoji de cette communauté (s'il existe). Dans un message privé, il n'y en a pas.
+  return avecEmojis(noeuds.length ? noeuds : [texte], etat.vue === "communaute" ? etat.commId : null);
 }
 
 /** Le pseudo, coloré (couleur du rôle s'il y en a une, sinon couleur calculée à partir du nom). */
@@ -229,6 +233,7 @@ function construireMessage(m, i, liste, premierAnime, mode) {
     m.reponse_a ? elementCitation(m) : null,
     edition
       ? zoneEdition(m)
+      : m.sondage ? elementSondage(m)
       : m.texte === "" && m.fichiers?.length
         ? null
         : el("div", { classe: "bulle" }, ...contenuTexte(m.texte), m.modifie_le ? el("span", { classe: "msg-modifie", texte: "(modifié)", title: `Modifié à ${heureDe(m.modifie_le)}` }) : null),
@@ -245,7 +250,8 @@ function construireMessage(m, i, liste, premierAnime, mode) {
     boutonReagir,
     boutonAction("repondre", "Répondre à ce message", () => definirCitation(m.id)),
     boutonAction("fil", "Répondre dans un fil", () => crochets.ouvrirFil(m.id)),
-    moi && m.texte !== "" ? boutonAction("crayon", "Modifier ce message", () => { enEdition = { id: m.id, texte: m.texte }; afficherMessages("aucun"); }) : null,
+    moi && m.texte !== "" && !m.sondage ? boutonAction("crayon", "Modifier ce message", () => { enEdition = { id: m.id, texte: m.texte }; afficherMessages("aucun"); }) : null,
+    m.texte !== "" && !m.sondage ? boutonAction("transferer", "Transférer ce message", () => crochets.transferer?.({ texte: m.texte, de: m.auteur_pseudo, id: m.id })) : null,
     !moi && m.auteur_id ? boutonAction("drapeau", "Signaler ce message", () => ouvrirSignalement(m)) : null,
     peutSupprimer(m) ? boutonAction("corbeille", "Supprimer ce message", (e) => supprimer(m, e.currentTarget.closest(".msg")), "supprimer") : null
   );
@@ -338,7 +344,13 @@ export async function envoyer(texte) {
   if ((propre === "" && pieces.length === 0) || !D.salonActuel()) return false;
   const reponseA = etat.citationId;
   definirCitation(null);
-  const r = await A.essayer(() => A.envoyerMessage(propre, { reponseA, fichiers: pieces.map((p) => p.id) }));
+  // Du texte seul peut attendre le retour du réseau (sortie.js) ; un fichier, non.
+  const nonce = nouveauNonce();
+  const salonId = D.salonActuel().id;
+  const envoi = () => A.envoyerMessage(propre, { reponseA, fichiers: pieces.map((p) => p.id), nonce });
+  const r = await A.essayer(() => (pieces.length === 0
+    ? envoyerOuGarder({ genre: "salon", cible: salonId, texte: propre, reponse_a: reponseA, nonce }, envoi)
+    : envoi()));
   if (!r) {
     if (reponseA) definirCitation(reponseA);
     return false;
@@ -489,6 +501,7 @@ export function initChat() {
   D.abonner("salon", (genre) => { afficherMessages(genre === "ouverture" ? "aucun" : "salon"); afficherFrappe(); });
   D.abonner("communautes", () => { afficherEntete(); if (etat.vue === "communaute" && etat.messages.get(etat.salonId)?.charge) afficherMessages("aucun"); });
   D.abonner("membres", (commId) => { if (commId === etat.commId) afficherMessages("aucun"); });
+  D.abonner("emojis", (commId) => { if (commId === etat.commId && etat.vue === "communaute" && etat.messages.get(etat.salonId)?.charge) afficherMessages("aucun"); });
   D.abonner("salon-supprime", (id) => { if (!etat.salonId && etat.vue === "communaute") {
     const premier = D.communauteActuelle()?.salons.find((s) => s.genre === "texte");
     if (premier) A.essayer(() => A.choisirSalon(premier.id)); else afficherMessages("aucun");

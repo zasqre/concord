@@ -143,8 +143,8 @@ async function preparerPieceMp(piece, fichier, max) {
 export const piecesMp = () => (etat.vue === "mp" && salonDesPieces === contexte() ? enAttente.filter((p) => p.etat === "pret" && p.blob) : []);
 
 /** Envoie un fichier (ou un message vocal) dans une conversation privée. Renvoie la réponse du cœur (le message et ses avertissements). */
-export async function envoyerFichierMp(uid, texte, { nom, genre, blob, duree_ms = null }) {
-  return cmd("mp_envoyer_fichier", { a: uid, texte, nom, genre, donnees: await enBase64(blob), duree_ms });
+export async function envoyerFichierMp(uid, texte, { nom, genre, blob, duree_ms = null, ttl = 0 }) {
+  return cmd("mp_envoyer_fichier", { a: uid, texte, nom, genre, donnees: await enBase64(blob), duree_ms, ...(ttl > 0 ? { ttl } : {}) });
 }
 
 /** Envoie un message vocal dans le salon ouvert (le fichier part d'abord, puis le message qui le porte). */

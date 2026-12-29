@@ -95,7 +95,7 @@ async fn tempete_de_connexions_vocales_sans_blocage_ni_fuite() {
             let mut w = Ws::ouvrir(&s, &u).await;
             for _ in 0..20 {
                 w.envoyer(CommandeWs::VoixRejoindre { salon_id: vocal.clone() }).await;
-                w.envoyer(CommandeWs::VoixEtat { muet: true, sourd: false, camera: false, ecran: false }).await;
+                w.envoyer(CommandeWs::VoixEtat { muet: true, sourd: false, camera: false, ecran: false, main: false }).await;
                 w.envoyer(CommandeWs::VoixQuitter).await;
             }
             w.envoyer(CommandeWs::VoixRejoindre { salon_id: vocal.clone() }).await;

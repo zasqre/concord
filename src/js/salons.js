@@ -7,6 +7,7 @@ import * as D from "./donnees.js";
 import * as A from "./actions.js";
 import { confirmer } from "./modale.js";
 import { crochets, abreger } from "./chat.js";
+import { aUnBrouillon } from "./perso.js";
 
 const { etat, PERMS } = D;
 
@@ -37,6 +38,7 @@ function ligneSalonTexte(salon, i, animer) {
       el("span", { classe: "salon-nom", texte: salon.nom }),
       el("span", { classe: "salon-apercu", texte: dernier ? `${D.estMoi(dernier.auteur_id) ? "Toi" : dernier.auteur_pseudo} : ${abreger(dernier.texte, 60)}` : salon.sujet || "Aucun message" })
     ),
+    !actif && aUnBrouillon(`salon:${salon.id}`) ? el("span", { classe: "salon-brouillon", title: "Brouillon en attente", "aria-label": "Brouillon en attente" }, iconeEl("crayon")) : null,
     badge(salon),
     D.peut(salon.mes_permissions, PERMS.GERER_SALONS)
       ? el("span", { classe: "bouton-rond petit", role: "button", tabindex: "0", title: "Réglages du salon", "aria-label": `Réglages de #${salon.nom}`,
@@ -70,6 +72,7 @@ function ligneSalonVocal(salon, i) {
       ? el("div", { classe: "vocal-participants" }, ...participants.map((p) =>
           el("div", { classe: "vocal-participant", "data-uid": p.utilisateur_id },
             avatar(p.pseudo, 22, p.utilisateur_id), el("span", { texte: D.nomAffiche(p.utilisateur_id, p.pseudo) }),
+            p.main_levee ? Object.assign(iconeEl("main"), { title: "Main levée" }) : null,
             p.sourd ? iconeEl("casque_barre") : p.muet || p.muet_force ? iconeEl("micro_barre") : null)))
       : null
   );
@@ -124,6 +127,7 @@ function ouvrirMenu() {
   const admin = D.peut(c.mes_permissions, droitsAdmin) || proprio;
   m.replaceChildren(
     peutInviter(c) ? item("utilisateurs", "Inviter des personnes", () => crochets.inviter()) : null,
+    item("calendrier", "Événements", () => crochets.ouvrirEvenements?.()),
     admin ? item("engrenage", nbSignalements(c) ? `Paramètres de la communauté (${nbSignalements(c)} signalement${nbSignalements(c) > 1 ? "s" : ""})` : "Paramètres de la communauté", () => crochets.ouvrirAdmin(nbSignalements(c) ? "signalements" : "general")) : null,
     c.regles ? item("info", "Règles de la communauté", () => crochets.ouvrirRegles(c)) : null,
     D.peut(c.mes_permissions, PERMS.GERER_SALONS) ? item("plus", "Créer un salon", () => { $("#bouton-nouveau-salon").click(); }) : null,
@@ -140,6 +144,7 @@ function ouvrirMenu() {
 
 export function initSalons() {
   D.abonner("signalements", () => majBoutonParametres());
+  D.abonner("brouillons", () => { if (D.communauteActuelle()) afficherSalons(); });
   $("#comm-parametres").addEventListener("click", () => {
     const c = D.communauteActuelle();
     if (c) crochets.ouvrirAdmin(nbSignalements(c) ? "signalements" : "general");

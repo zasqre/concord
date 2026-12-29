@@ -12,6 +12,9 @@ import { pageSignalements, peutModerer, nbOuverts } from "./signalements.js";
 import { crochets } from "./chat.js";
 import { ouvrirInviter, pageInvitations } from "./invitations.js";
 import { selecteurCouleur } from "./couleur.js";
+import { pageBots } from "./bots.js";
+import { rendreEvenements } from "./evenements.js";
+import { pageReglesRoles, pageAccueil, pageStats, pageEmojis } from "./communaute-plus.js";
 import { choisirImage, reduireImage, envoyerImage, retirerImage, habillerIcone, LIMITES_IMAGES } from "./images.js";
 
 const { etat, PERMS } = D;
@@ -287,9 +290,14 @@ export function ouvrirAdmin(page = "general") {
     contenu(corps, m) {
       const PAGES = [
         ["general", "Vue d'ensemble", "info", () => true],
+        ["tableau", "Tableau de bord", "graphique", () => D.peut(c.mes_permissions, PERMS.VOIR_JOURNAL) || D.peut(c.mes_permissions, PERMS.GERER_COMMUNAUTE)],
         ["salons", "Salons", "hash", () => D.peut(c.mes_permissions, PERMS.GERER_SALONS)],
         ["roles", "Rôles", "couronne", () => D.peut(c.mes_permissions, PERMS.GERER_ROLES)],
+        ["automatiques", "Rôles automatiques", "etincelle", () => D.peut(c.mes_permissions, PERMS.GERER_ROLES)],
         ["membres", "Membres", "utilisateurs", () => true],
+        ["accueil", "Accueil", "porte", () => D.peut(c.mes_permissions, PERMS.GERER_COMMUNAUTE)],
+        ["evenements", "Événements", "calendrier", () => true],
+        ["emojis", "Émojis", "sourire", () => D.peut(c.mes_permissions, PERMS.GERER_COMMUNAUTE)],
         ["bannis", "Bannissements", "interdit", () => D.peut(c.mes_permissions, PERMS.BANNIR)],
         ["bots", "Bots", "robot", () => D.peut(c.mes_permissions, PERMS.GERER_BOTS)],
         ["invitations", "Invitations", "lien", () => !c.officielle && D.peut(c.mes_permissions, PERMS.CREER_INVITATION)],
@@ -441,6 +449,14 @@ function blocRegles(c) {
 
 const rendus = {
   signalements: pageSignalements,
+  tableau: pageStats,
+  automatiques: pageReglesRoles,
+  accueil: pageAccueil,
+  emojis: pageEmojis,
+  evenements(zone, { c }) {
+    zone.replaceChildren(el("header", { classe: "admin-entete" }, el("h3", { texte: "Événements" })), el("div", { classe: "zone-evenements" }));
+    return rendreEvenements(zone.querySelector(".zone-evenements"), c);
+  },
 
   /* ---------- Vue d'ensemble ---------- */
   general(zone, { c, m }) {
@@ -612,31 +628,10 @@ const rendus = {
 
   /* ---------- Bots ---------- */
   async bots(zone, { c }) {
-    const liste = await api("GET", `/communautes/${seg(c.id)}/bots`);
-    const dessiner = (l) => zone.replaceChildren(
-      el("div", { classe: "admin-entete" }, el("h3", { texte: "Bots" }),
-        el("button", { type: "button", classe: "bouton petit", id: "nouveau-bot", onClick: async () => {
-          const r = await creerBot(c);
-          if (r) dessiner([...l, r.bot]);
-        } }, iconeEl("plus"), el("span", { texte: "Nouveau bot" }))),
-      el("p", { classe: "doux", texte: "Un bot est un compte automatique : un programme (le tien, ou celui d'un ami) qui lit et écrit dans les salons que tu lui ouvres. Il se connecte avec un jeton secret. Donne-lui des rôles dans l'onglet Membres, comme à une personne." }),
-      l.length === 0 ? el("p", { classe: "etat-vide", texte: "Aucun bot pour l'instant." })
-        : el("ul", { classe: "admin-liste" }, ...l.map((b) => el("li", { classe: "admin-ligne", "data-uid": b.utilisateur.id },
-          el("span", { classe: "avatar bot-avatar", "aria-hidden": "true" }, iconeEl("robot")),
-          el("span", { classe: "corps" }, el("strong", { texte: b.utilisateur.pseudo }), el("span", { classe: "doux", texte: b.description || `Ajouté le ${dateLongue(b.cree_le)}` })),
-          el("span", { classe: "actions" },
-            D.peut(c.mes_permissions, PERMS.GERER_ROLES) ? el("button", { type: "button", classe: "bouton-rond petit", title: "Rôles", "aria-label": `Rôles de ${b.utilisateur.pseudo}`, onClick: async () => { if (!c.membres) await A.chargerMembres(c.id).catch(() => {}); ouvrirRolesMembre(c, b.utilisateur.id); } }, iconeEl("couronne")) : null,
-            el("button", { type: "button", classe: "bouton-rond petit", title: "Nouveau jeton", "aria-label": `Nouveau jeton pour ${b.utilisateur.pseudo}`, onClick: async () => {
-              const ok = await confirmer({ titre: `Nouveau jeton pour « ${b.utilisateur.pseudo} » ?`, texte: "L'ancien jeton cesse de fonctionner tout de suite : le programme du bot devra utiliser le nouveau.", ok: "Créer un nouveau jeton" });
-              if (!ok) return;
-              const r = await A.essayer(() => api("POST", `/communautes/${seg(c.id)}/bots/${seg(b.utilisateur.id)}/jeton`, {}));
-              if (r) montrerJeton(r.bot, r.jeton, "Nouveau jeton");
-            } }, iconeEl("cle")),
-            el("button", { type: "button", classe: "bouton-rond petit", title: "Supprimer", "aria-label": `Supprimer ${b.utilisateur.pseudo}`, onClick: async () => {
-              const ok = await confirmer({ titre: `Supprimer le bot « ${b.utilisateur.pseudo} » ?`, texte: "Il quitte la communauté et son jeton ne fonctionne plus. Ses anciens messages restent.", ok: "Supprimer", danger: true });
-              if (ok && await A.essayer(() => api("DELETE", `/communautes/${seg(c.id)}/bots/${seg(b.utilisateur.id)}`).then(() => true))) { toast("Bot supprimé"); dessiner(l.filter((x) => x !== b)); }
-            } }, iconeEl("corbeille")))))));
-    dessiner(liste);
+    return pageBots(zone, {
+      c, creerBot, montrerJeton,
+      ouvrirRoles: async (uid) => { if (!c.membres) await A.chargerMembres(c.id).catch(() => {}); ouvrirRolesMembre(c, uid); },
+    });
   },
 
   /* ---------- Membres ---------- */
@@ -699,7 +694,13 @@ const rendus = {
       invitation_creee: "a créé une invitation", invitation_supprimee: "a supprimé une invitation", membre_banni: "a banni", membre_debanni: "a débanni",
       membre_exclu: "a exclu", membre_parti: "est parti", membre_rejoint: "a rejoint la communauté", membre_sourdine: "a mis en sourdine", sourdine_levee: "a levé la sourdine de",
       message_supprime: "a supprimé un message de", role_cree: "a créé un rôle", role_donne: "a donné un rôle à", role_modifie: "a modifié un rôle", role_retire: "a retiré un rôle à",
-      role_supprime: "a supprimé un rôle", salon_cree: "a créé un salon", salon_droits: "a changé les droits d'un salon", salon_modifie: "a modifié un salon", salon_supprime: "a supprimé un salon",
+      role_supprime: "a supprimé un rôle", bot_cree: "a créé un bot", bot_supprime: "a supprimé un bot", bot_jeton_renouvele: "a renouvelé le jeton d'un bot",
+      bot_import_demande: "a demandé l'import d'un bot", bot_importe: "a ajouté un bot importé", bot_import_refuse: "a refusé l'import d'un bot", bot_suspendu: "a suspendu un bot",
+      bot_reactive: "a réactivé un bot", bot_integre_ajoute: "a ajouté un bot prêt à l'emploi", evenement_cree: "a créé un événement", evenement_supprime: "a supprimé un événement",
+      regle_role_creee: "a créé un rôle automatique", regle_role_supprimee: "a supprimé un rôle automatique", accueil_modifie: "a modifié l'accueil des nouveaux",
+      accueil_repondu: "a répondu à l'accueil", communaute_decrite: "a changé la description de la communauté", icone_changee: "a changé l'icône de la communauté", icone_retiree: "a retiré l'icône de la communauté",
+      invitation_annulee: "a annulé une invitation", invitation_envoyee: "a invité", regles_modifiees: "a modifié les règles", role_arrivee_change: "a changé le rôle d'arrivée", signalement_traite: "a traité un signalement",
+      emoji_ajoute: "a ajouté un émoji", emoji_supprime: "a supprimé un émoji", salon_cree: "a créé un salon", salon_droits: "a changé les droits d'un salon", salon_modifie: "a modifié un salon", salon_supprime: "a supprimé un salon",
     };
     const entrees = await api("GET", `/communautes/${c.id}/journal?limite=100`);
     zone.replaceChildren(el("h3", { texte: "Journal" }), el("p", { classe: "doux", texte: "Les actions de modération, les plus récentes en premier." }),

@@ -328,7 +328,14 @@ pub struct Enveloppe {
     pub piece: Option<PieceMp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sup: Option<String>,
+    /// Message éphémère : durée de vie en secondes, comptée depuis l'envoi. Les deux côtés l'effacent à l'échéance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<u32>,
 }
+
+/// Durée de vie permise pour un message éphémère : de 1 minute à 30 jours.
+pub const TTL_MIN_S: u32 = 60;
+pub const TTL_MAX_S: u32 = 30 * 86_400;
 
 fn id_message_ok(id: &str) -> bool {
     (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -347,7 +354,12 @@ impl Enveloppe {
             (None, Some(p)) => p.verifier().is_ok() && texte_ok,
             (None, None) => !self.texte.trim().is_empty() && texte_ok,
         };
-        if self.v == 1 && id_ok && contenu_ok {
+        let ttl_ok = match (self.ttl, &self.sup) {
+            (None, _) => true,
+            (Some(t), None) => (TTL_MIN_S..=TTL_MAX_S).contains(&t),
+            (Some(_), Some(_)) => false,
+        };
+        if self.v == 1 && id_ok && contenu_ok && ttl_ok {
             Ok(())
         } else {
             Err(Erreur::Chiffrement("message privé invalide".into()))
@@ -563,7 +575,7 @@ mod tests {
 
     #[test]
     fn enveloppe_validee() {
-        let ok = Enveloppe { v: 1, id: "abcdefgh12345678".into(), de: "a".into(), a: "b".into(), texte: "salut".into(), t: 1, piece: None, sup: None };
+        let ok = Enveloppe { v: 1, id: "abcdefgh12345678".into(), de: "a".into(), a: "b".into(), texte: "salut".into(), t: 1, piece: None, sup: None, ttl: None };
         ok.verifier().unwrap();
         for mauvais in [
             Enveloppe { v: 2, ..ok.clone() },

@@ -154,6 +154,10 @@ async fn demarrer(cfg: Config) -> Result<(), String> {
                 t.tick().await;
                 n += 1;
                 voix::nettoyer_appels_expires(&e);
+                concord_serveur::taches::passage(&e);
+                if n.is_multiple_of(12) {
+                    concord_serveur::taches::passage_lent(&e);
+                }
                 if n.is_multiple_of(120) {
                     e.lim.nettoyer(3600);
                     // Durées de conservation (sessions, invitations, journal, signalements, fichiers orphelins, messages privés).

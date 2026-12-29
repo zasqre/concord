@@ -113,6 +113,18 @@ pub struct Client {
     moi: Mutex<Moi>,
 }
 
+/// Taille maximale d'une donnée d'interface.
+pub const UI_MAX_OCTETS: usize = 256 * 1024;
+
+/// `ui_` + 1 à 40 caractères (minuscules, chiffres, `_`, `-`) : rien d'autre ne passe.
+fn nom_ui(nom: &str) -> Res<String> {
+    let reste = nom.strip_prefix("ui_").unwrap_or("");
+    if reste.is_empty() || reste.len() > 40 || !reste.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') {
+        return Err(Erreur::Invalide("Nom de donnée refusé.".into()));
+    }
+    Ok(nom.to_string())
+}
+
 fn connus(v: &[(String, String, String)]) -> Vec<AppareilConnu<'_>> {
     v.iter().map(|(a, i, s)| AppareilConnu { appareil_id: a, cle_identite: i, cle_signature: s }).collect()
 }
@@ -243,6 +255,27 @@ impl Client {
         let r = self.api.deconnexion().await;
         self.stock.avec(|o| o.meta_ecrire("jeton", b""))?;
         r
+    }
+
+    // ───────────────────────── Données de l'interface (scellées comme le reste) ─────────────────────────
+
+    /// Brouillons, messages programmés des conversations privées, épingles… : de petites données que l'interface veut garder
+    /// d'une fois sur l'autre. Elles sont scellées avec la même clé (gardée dans le trousseau) que les messages privés : pas en clair sur le disque.
+    /// Le nom commence par `ui_` : l'interface ne peut donc jamais toucher aux clés de chiffrement stockées à côté.
+    pub fn ui_lire(&self, nom: &str) -> Res<Option<String>> {
+        let n = nom_ui(nom)?;
+        match self.stock.avec(|o| o.meta_lire(&n))? {
+            Some(b) => Ok(Some(String::from_utf8(b).map_err(|_| Erreur::Stockage("donnée illisible".into()))?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn ui_ecrire(&self, nom: &str, valeur: &str) -> Res<()> {
+        let n = nom_ui(nom)?;
+        if valeur.len() > UI_MAX_OCTETS {
+            return Err(Erreur::Invalide("Donnée trop grosse.".into()));
+        }
+        self.stock.avec(|o| o.meta_ecrire(&n, valeur.as_bytes()))
     }
 
     // ───────────────────────── Clés de cet appareil ─────────────────────────
@@ -397,13 +430,22 @@ impl Client {
 
     /// Envoie un message privé chiffré à `destinataire` (et une copie chiffrée à tes autres appareils).
     pub async fn envoyer_mp(&self, destinataire: &str, texte: &str) -> Res<(MessagePrive, Vec<Avertissement>)> {
+        self.envoyer_mp_ttl(destinataire, texte, None).await
+    }
+
+    /// Comme `envoyer_mp`, avec une durée de vie en secondes (message éphémère : il s'efface chez les deux personnes).
+    pub async fn envoyer_mp_ttl(&self, destinataire: &str, texte: &str, ttl: Option<u32>) -> Res<(MessagePrive, Vec<Avertissement>)> {
         let texte = Self::texte_valide(texte, false)?;
-        self.envoyer_contenu(destinataire, texte, None).await
+        self.envoyer_contenu(destinataire, texte, None, ttl).await
     }
 
     /// Envoie un fichier (ou un message vocal) avec, si on veut, un texte. Le fichier est chiffré ICI avec une clé
     /// aléatoire avant de partir : le serveur ne reçoit que des octets illisibles, la clé voyage dans le message privé.
     pub async fn envoyer_mp_fichier(&self, destinataire: &str, texte: &str, fichier: FichierAJoindre) -> Res<(MessagePrive, Vec<Avertissement>)> {
+        self.envoyer_mp_fichier_ttl(destinataire, texte, fichier, None).await
+    }
+
+    pub async fn envoyer_mp_fichier_ttl(&self, destinataire: &str, texte: &str, fichier: FichierAJoindre, ttl: Option<u32>) -> Res<(MessagePrive, Vec<Avertissement>)> {
         let texte = Self::texte_valide(texte, true)?;
         if fichier.octets.is_empty() {
             return Err(Erreur::Invalide("Le fichier est vide.".into()));
@@ -411,10 +453,13 @@ impl Client {
         if fichier.octets.len() as u64 > PIECE_MAX_OCTETS {
             return Err(Erreur::Invalide("Ce fichier est trop gros.".into()));
         }
-        self.envoyer_contenu(destinataire, texte, Some(fichier)).await
+        self.envoyer_contenu(destinataire, texte, Some(fichier), ttl).await
     }
 
-    async fn envoyer_contenu(&self, destinataire: &str, texte: String, fichier: Option<FichierAJoindre>) -> Res<(MessagePrive, Vec<Avertissement>)> {
+    async fn envoyer_contenu(&self, destinataire: &str, texte: String, fichier: Option<FichierAJoindre>, ttl: Option<u32>) -> Res<(MessagePrive, Vec<Avertissement>)> {
+        if ttl.is_some_and(|t| !(e2e::TTL_MIN_S..=e2e::TTL_MAX_S).contains(&t)) {
+            return Err(Erreur::Invalide("Durée des messages éphémères : de 1 minute à 30 jours.".into()));
+        }
         let dest = id_sur(destinataire)?.to_string();
         let moi_id = self.moi.lock().await.id.clone();
         if dest == moi_id {
@@ -439,7 +484,7 @@ impl Client {
 
         let t = maintenant_ms();
         let mid = hex_aleatoire(16)?;
-        let env = Enveloppe { v: 1, id: mid.clone(), de: moi_id.clone(), a: dest.clone(), texte: texte.clone(), t, piece: secret.clone(), sup: None };
+        let env = Enveloppe { v: 1, id: mid.clone(), de: moi_id.clone(), a: dest.clone(), texte: texte.clone(), t, piece: secret.clone(), sup: None, ttl };
         let appareil = match self.expedier(&id, &env, &dest, &moi_id, cibles, autres).await {
             Ok((avert2, appareil)) => {
                 avert.extend(avert2);
@@ -452,7 +497,8 @@ impl Client {
                 return Err(e);
             }
         };
-        let m = MessagePrive { id: mid, conversation: dest, de_moi: true, appareil, cree_le: t, texte, piece: secret.as_ref().map(PieceVue::from), secret };
+        let expire_le = ttl.map(|s| t + i64::from(s) * 1000);
+        let m = MessagePrive { id: mid, conversation: dest, de_moi: true, appareil, cree_le: t, texte, piece: secret.as_ref().map(PieceVue::from), secret, expire_le };
         self.stock.avec(|o| o.ajouter_message(&m))?;
         if let (Some(f), Some(_)) = (&fichier, &m.secret) {
             // Ce qu'on vient d'envoyer reste lisible sur cet appareil, même quand le serveur aura oublié le fichier.
@@ -541,7 +587,7 @@ impl Client {
         }
         let mes = self.actualiser_contacts(&moi_id, Some(&mon_public)).await?;
         let autres: Vec<ContactAppareil> = mes.utilisables.into_iter().filter(|c| c.appareil_id != mon_public.appareil_id).collect();
-        let env = Enveloppe { v: 1, id: hex_aleatoire(16)?, de: moi_id.clone(), a: dest.clone(), texte: String::new(), t: maintenant_ms(), piece: None, sup: Some(message.to_string()) };
+        let env = Enveloppe { v: 1, id: hex_aleatoire(16)?, de: moi_id.clone(), a: dest.clone(), texte: String::new(), t: maintenant_ms(), piece: None, sup: Some(message.to_string()), ttl: None };
         self.expedier(&id, &env, &dest, &moi_id, cibles, autres).await?;
         drop(id);
         let s = self.stock.avec(|o| o.supprimer_message(&dest, message, true, maintenant_ms()))?;
@@ -696,13 +742,14 @@ impl Client {
         // À partir d'ici le message a été DÉCHIFFRÉ : la session et les clés ont avancé, et l'expéditeur a
         // avancé de son côté. On écrit donc tout de suite l'état du chiffrement, même si le contenu se
         // révèle ensuite invalide (sinon les messages suivants de cette personne deviendraient illisibles).
-        let verdict = Self::lire_enveloppe(&clair, moi_id, m);
         let t = maintenant_ms();
+        let verdict = Self::lire_enveloppe(&clair, moi_id, m, t);
         let ecrit = self.stock.transaction(|o| {
             o.sauver_session(&m.de_utilisateur, &m.de_appareil, &session.session_id(), &e2e::session_vers_octets(&session)?, t)?;
             id.sauver(o)?;
             o.marquer_vu(&m.id, t)?;
             match &verdict {
+                Ok(Recu::Message(msg)) if msg.expire_le.is_some_and(|e| e <= t) => Ok(Effet::Rien), // déjà échu : on ne le garde pas
                 Ok(Recu::Message(msg)) => Ok(Effet::Message(o.ajouter_message(msg.as_ref())?)),
                 Ok(Recu::Suppression { conversation, cible, de_moi }) => Ok(Effet::Suppression(o.supprimer_message(conversation, cible, *de_moi, t)?)),
                 Err(_) => Ok(Effet::Rien),
@@ -727,7 +774,7 @@ impl Client {
     }
 
     /// Contrôle le contenu d'un message déjà déchiffré : il doit être cohérent avec ce que Olm a authentifié.
-    fn lire_enveloppe(clair: &[u8], moi_id: &str, m: &MpRecu) -> Res<Recu> {
+    fn lire_enveloppe(clair: &[u8], moi_id: &str, m: &MpRecu, maintenant: i64) -> Res<Recu> {
         let env: Enveloppe = serde_json::from_slice(clair).map_err(|_| Erreur::Chiffrement("contenu du message invalide".into()))?;
         env.verifier()?;
         if env.de != m.de_utilisateur {
@@ -751,6 +798,8 @@ impl Client {
             return Ok(Recu::Suppression { conversation, cible, de_moi });
         }
         let secret = env.piece;
+        // Éphémère : l'échéance se compte depuis l'envoi, sans jamais dépasser « maintenant + durée » (une date d'envoi truquée ne prolonge rien).
+        let expire_le = env.ttl.map(|s| env.t.min(maintenant) + i64::from(s) * 1000);
         Ok(Recu::Message(Box::new(MessagePrive {
             id: env.id,
             conversation,
@@ -760,14 +809,44 @@ impl Client {
             texte: env.texte,
             piece: secret.as_ref().map(PieceVue::from),
             secret,
+            expire_le,
         })))
+    }
+
+    // ───────────────────────── Messages éphémères ─────────────────────────
+
+    /// Efface les messages éphémères arrivés à échéance (et retire leur fichier du serveur). Renvoie ce qui a disparu.
+    pub async fn purger_ephemeres(&self) -> Res<Vec<MessageEfface>> {
+        self.purger_ephemeres_a(maintenant_ms()).await
+    }
+
+    /// Pareil, à une heure donnée (pour les tests, qui ne veulent pas attendre une minute).
+    #[doc(hidden)]
+    pub async fn purger_ephemeres_a(&self, maintenant: i64) -> Res<Vec<MessageEfface>> {
+        let faits = self.stock.avec(|o| o.purger_expires(maintenant))?;
+        let mut sortie = Vec::with_capacity(faits.len());
+        for (conversation, id, piece) in faits {
+            if let Some(p) = piece {
+                let _ = self.api.supprimer_fichier_mp(&p.id).await; // au mieux : le serveur oublie de toute façon les vieux fichiers
+            }
+            sortie.push(MessageEfface { conversation, id });
+        }
+        Ok(sortie)
     }
 
     // ───────────────────────── Lecture locale ─────────────────────────
 
     pub fn conversation(&self, avec: &str, limite: u32) -> Res<Vec<MessagePrive>> {
         let a = id_sur(avec)?;
-        self.stock.avec(|o| o.conversation(a, limite))
+        // Un message échu ne s'affiche jamais, même si la purge régulière n'est pas encore passée.
+        let maintenant = maintenant_ms();
+        Ok(self.stock.avec(|o| o.conversation(a, limite))?.into_iter().filter(|m| m.expire_le.is_none_or(|e| e > maintenant)).collect())
+    }
+
+    /// Tous les messages d'une conversation, du plus ancien au plus récent, sans ceux qui se sont déjà effacés.
+    pub fn conversation_toute(&self, avec: &str) -> Res<Vec<MessagePrive>> {
+        let maintenant = maintenant_ms();
+        Ok(self.conversation_complete(avec)?.into_iter().filter(|m| m.expire_le.is_none_or(|e| e > maintenant)).collect())
     }
 
     pub fn conversations(&self) -> Res<Vec<String>> {

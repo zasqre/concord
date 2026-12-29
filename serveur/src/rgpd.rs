@@ -427,6 +427,44 @@ pub fn donnees_de(e: &E, uid: &str) -> Res<Value> {
         let mp_envoyes_non_livres = compter(c, "SELECT COUNT(*) FROM mp_boite WHERE de_utilisateur = ?1", [uid])?;
         let mp_fichiers_conserves = compter(c, "SELECT COUNT(*) FROM mp_fichiers WHERE de_id = ?1 OR a_id = ?1", [uid])?;
 
+        let votes_de_sondage = lignes(
+            c,
+            "SELECT sv.sondage_id, so.texte, sv.cree_le FROM sondage_votes sv JOIN sondage_options so ON so.id = sv.option_id
+             WHERE sv.utilisateur_id = ?1 ORDER BY sv.cree_le",
+            [uid],
+            |r| Ok(json!({"sondage_id": r.get::<_, String>(0)?, "choix": r.get::<_, String>(1)?, "vote_le": r.get::<_, i64>(2)?})),
+        )?;
+        let messages_programmes = lignes(
+            c,
+            "SELECT id, salon_id, texte, envoi_le FROM messages_programmes WHERE auteur_id = ?1 ORDER BY envoi_le",
+            [uid],
+            |r| {
+                Ok(json!({"id": r.get::<_, String>(0)?, "salon_id": r.get::<_, String>(1)?, "texte": r.get::<_, String>(2)?, "envoi_le": r.get::<_, i64>(3)?}))
+            },
+        )?;
+        let rappels = lignes(
+            c,
+            "SELECT id, salon_id, texte, echeance FROM rappels WHERE utilisateur_id = ?1 ORDER BY echeance",
+            [uid],
+            |r| Ok(json!({"id": r.get::<_, String>(0)?, "salon_id": r.get::<_, String>(1)?, "texte": r.get::<_, String>(2)?, "echeance": r.get::<_, i64>(3)?})),
+        )?;
+        let reponses_evenements = lignes(
+            c,
+            "SELECT er.evenement_id, e.titre, er.reponse FROM evenement_reponses er JOIN evenements e ON e.id = er.evenement_id
+             WHERE er.utilisateur_id = ?1 ORDER BY e.debut",
+            [uid],
+            |r| Ok(json!({"evenement_id": r.get::<_, String>(0)?, "titre": r.get::<_, String>(1)?, "reponse": r.get::<_, String>(2)?})),
+        )?;
+        let imports_de_bots_demandes = lignes(
+            c,
+            "SELECT id, communaute_id, statut, risque, cree_le FROM bots_imports WHERE demande_par = ?1 ORDER BY cree_le",
+            [uid],
+            |r| {
+                Ok(json!({"id": r.get::<_, String>(0)?, "communaute_id": r.get::<_, String>(1)?, "statut": r.get::<_, String>(2)?,
+                          "risque": r.get::<_, String>(3)?, "demande_le": r.get::<_, i64>(4)?}))
+            },
+        )?;
+
         Ok(json!({
             "format": 1,
             "genere_le": maintenant_ms(),
@@ -450,6 +488,11 @@ pub fn donnees_de(e: &E, uid: &str) -> Res<Value> {
             "demandes_de_contact": demandes_de_contact,
             "invitations_a_des_communautes": invitations_directes,
             "bots_crees": bots_crees,
+            "votes_de_sondage": votes_de_sondage,
+            "messages_programmes_en_attente": messages_programmes,
+            "rappels_en_attente": rappels,
+            "reponses_aux_evenements": reponses_evenements,
+            "demandes_d_import_de_bots": imports_de_bots_demandes,
             "bannissements": bannissements,
             "journal_de_moderation": journal,
             "messages_prives_en_attente_chez_le_serveur": {
@@ -615,6 +658,8 @@ pub fn reappliquer_suppressions(db: &crate::db::Db, dossier: &std::path::Path) -
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Purge {
+    pub evenements_passes: usize,
+    pub imports_de_bots: usize,
     pub sessions: usize,
     pub invitations: usize,
     pub journal: usize,
@@ -656,6 +701,15 @@ pub fn purger(e: &E) -> Res<Purge> {
                 [maintenant - e.cfg.conservation_mp_jours * JOUR_MS],
             )?,
             // Une demande de contact ou une invitation sans réponse ne reste pas éternellement dans la base.
+            // Un événement passé depuis plus de 90 jours, et une demande de bot décidée depuis plus de 180 jours, ne servent plus.
+            evenements_passes: c.execute(
+                "DELETE FROM evenements WHERE COALESCE(fin, debut) <= ?1",
+                [maintenant - 90 * JOUR_MS],
+            )?,
+            imports_de_bots: c.execute(
+                "DELETE FROM bots_imports WHERE statut <> 'en_attente' AND decide_le IS NOT NULL AND decide_le <= ?1",
+                [maintenant - 180 * JOUR_MS],
+            )?,
             demandes_et_invitations: c.execute(
                 "DELETE FROM demandes_contact WHERE cree_le <= ?1",
                 [maintenant - crate::social::ATTENTE_MAX_JOURS * JOUR_MS],

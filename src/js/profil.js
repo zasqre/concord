@@ -11,6 +11,15 @@ import { ouvrirEditionProfil } from "./profil-edition.js";
 const { etat } = D;
 export const STATUTS = ["en-ligne", "absent", "ne-pas-deranger", "invisible"];
 
+/** Phrases toutes faites sous le nom. « Joue à » attend le nom du jeu, tapé juste après. */
+export const PHRASES_RAPIDES = [
+  { icone: "🎮", debut: "Joue à ", libelle: "Joue à…", ouvert: true },
+  { icone: "💻", debut: "Au travail", libelle: "Au travail" },
+  { icone: "📚", debut: "Révise", libelle: "Révise" },
+  { icone: "🎧", debut: "Écoute de la musique", libelle: "Musique" },
+  { icone: "🍽️", debut: "Mange", libelle: "Mange" },
+];
+
 export const INFOS_STATUT = {
   "en-ligne": { nom: "En ligne", desc: "Tu apparais disponible." },
   absent: { nom: "Absent", desc: "Tu n'es pas devant l'écran." },
@@ -73,6 +82,18 @@ function construire() {
   });
   texte.value = p.texte;
 
+  const rapides = el("div", { classe: "phrases-rapides", role: "group", "aria-label": "Phrases toutes faites" },
+    ...PHRASES_RAPIDES.map((r) => el("button", {
+      type: "button", classe: "puce-phrase", "data-rapide": r.ouvert ? "jeu" : r.libelle, texte: `${r.icone} ${r.libelle}`,
+      onClick: () => {
+        texte.value = `${r.icone} ${r.debut}`.slice(0, 60);
+        if (expiration.value === "") expiration.value = "240"; // une phrase de ce genre ne doit pas rester des jours
+        texte.focus();
+        const fin = texte.value.length;
+        texte.setSelectionRange(fin, fin);
+      },
+    })));
+
   const garde = p.texte && p.expire !== null;
   const expiration = el("select", { id: "profil-expire", classe: "champ", "aria-label": "Effacer ma phrase" },
     ...(garde ? [el("option", { value: "garder", texte: `Garder (jusqu'à ${heureDe(p.expire)})` })] : []),
@@ -129,6 +150,7 @@ function construire() {
     el("div", { classe: "cp-bloc" }, el("h4", { texte: "Statut" }), el("div", { classe: "choix-liste", role: "radiogroup", "aria-label": "Statut" }, ...choix)),
     el("div", { classe: "cp-bloc" },
       el("h4", { texte: "Phrase sous mon nom" }),
+      rapides,
       texte,
       expiration
     ),

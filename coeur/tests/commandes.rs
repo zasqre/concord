@@ -297,3 +297,137 @@ async fn photo_de_profil_envoyee_lue_et_retiree_par_les_commandes() {
     a.executer("image_retirer", json!({"genre": "avatar"})).await.unwrap();
     assert_eq!(a.executer("image_lire", json!({"genre": "avatar", "id": id})).await.unwrap_err().statut, Some(404));
 }
+
+fn contient(octets: &[u8], motif: &[u8]) -> bool {
+    octets.windows(motif.len()).any(|f| f == motif)
+}
+
+fn tous_les_fichiers(d: &std::path::Path, sortie: &mut Vec<std::path::PathBuf>) {
+    if let Ok(rd) = std::fs::read_dir(d) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() { tous_les_fichiers(&p, sortie) } else { sortie.push(p) }
+        }
+    }
+}
+
+#[tokio::test]
+async fn donnees_d_interface_scellees_et_cloisonnees() {
+    let m = demarrer().await;
+    let p = poste();
+    let (a, _) = appli(&p);
+    let code = m.code_premier();
+    // Pas connecté : refusé.
+    assert_eq!(a.executer("ui_lire", json!({"nom": "ui_brouillons"})).await.unwrap_err().genre, "non_connecte");
+    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true})).await.unwrap();
+
+    assert!(a.executer("ui_lire", json!({"nom": "ui_brouillons"})).await.unwrap().is_null(), "rien au départ");
+    let secret = "Rendez-vous-secret-au-phare-de-minuit";
+    a.executer("ui_ecrire", json!({"nom": "ui_brouillons", "valeur": format!("{{\"mp:x\":\"{secret}\"}}")})).await.unwrap();
+    let v = a.executer("ui_lire", json!({"nom": "ui_brouillons"})).await.unwrap();
+    assert!(v.as_str().unwrap().contains(secret));
+    // Remplacer écrase.
+    a.executer("ui_ecrire", json!({"nom": "ui_brouillons", "valeur": format!("{{\"mp:x\":\"{secret}\"}}")})).await.unwrap();
+
+    // Seuls les noms « ui_… » passent : jamais les clés de chiffrement ni le jeton.
+    for mauvais in ["jeton", "compte", "ui_", "UI_x", "ui_../x", "ui_a b", "ui_é", &format!("ui_{}", "a".repeat(41)), ""] {
+        assert_eq!(a.executer("ui_lire", json!({"nom": mauvais})).await.unwrap_err().genre, "invalide", "lire {mauvais}");
+        assert_eq!(a.executer("ui_ecrire", json!({"nom": mauvais, "valeur": "x"})).await.unwrap_err().genre, "invalide", "écrire {mauvais}");
+    }
+    // Trop gros : refusé. Arguments en trop : refusés.
+    let gros = "x".repeat(256 * 1024 + 1);
+    assert_eq!(a.executer("ui_ecrire", json!({"nom": "ui_gros", "valeur": gros})).await.unwrap_err().genre, "invalide");
+    assert_eq!(a.executer("ui_ecrire", json!({"nom": "ui_a", "valeur": "x", "en_trop": 1})).await.unwrap_err().genre, "invalide");
+
+    // Sur le disque, le texte n'apparaît nulle part en clair (ni dans la base, ni dans son journal WAL).
+    let mut fichiers = vec![];
+    tous_les_fichiers(&p.dossier, &mut fichiers);
+    assert!(!fichiers.is_empty());
+    for f in &fichiers {
+        let o = std::fs::read(f).unwrap();
+        assert!(!contient(&o, secret.as_bytes()), "{f:?} contient le texte en clair");
+    }
+
+    // L'application est relancée : la donnée est toujours là.
+    drop(a);
+    let (a2, _) = appli(&p);
+    a2.executer("reprendre", json!({})).await.unwrap();
+    assert!(a2.executer("ui_lire", json!({"nom": "ui_brouillons"})).await.unwrap().as_str().unwrap().contains(secret));
+}
+
+#[tokio::test]
+async fn emojis_de_communaute_envoyes_et_lus_par_les_commandes() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let m = demarrer().await;
+    let p = poste();
+    let (a, _) = appli(&p);
+    let code = m.code_premier();
+    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true})).await.unwrap();
+    let comm = a.executer("api", json!({"methode": "POST", "chemin": "/communautes", "corps": {"nom": "Labo"}})).await.unwrap();
+    let cid = comm["communaute"]["id"].as_str().unwrap().to_string();
+
+    let r = a.executer("emoji_envoyer", json!({"communaute": cid, "nom": "chat_ravi", "donnees": b64.encode(png_de_test())})).await.unwrap();
+    let eid = r["id"].as_str().unwrap_or_else(|| panic!("{r}")).to_string();
+    let liste = a.executer("api", json!({"methode": "GET", "chemin": format!("/communautes/{cid}/emojis")})).await.unwrap();
+    assert_eq!(liste[0]["nom"], "chat_ravi");
+    let lu = a.executer("emoji_lire", json!({"communaute": cid, "id": eid})).await.unwrap();
+    assert_eq!(lu["genre"], "image/png");
+    assert_eq!(b64.decode(lu["donnees"].as_str().unwrap()).unwrap(), png_de_test());
+
+    // Refus côté application : nom piégé ou trop court, image vide ou trop grosse, mal encodée, identifiant piégé.
+    for corps in [
+        json!({"communaute": cid, "nom": "../x", "donnees": b64.encode(png_de_test())}),
+        json!({"communaute": cid, "nom": "a", "donnees": b64.encode(png_de_test())}),
+        json!({"communaute": cid, "nom": "avec espace", "donnees": b64.encode(png_de_test())}),
+        json!({"communaute": cid, "nom": "ok_nom", "donnees": ""}),
+        json!({"communaute": cid, "nom": "ok_nom", "donnees": "pas du base64 !!"}),
+        json!({"communaute": cid, "nom": "ok_nom", "donnees": b64.encode(vec![0u8; 129 * 1024])}),
+        json!({"communaute": cid, "donnees": b64.encode(png_de_test())}),
+        json!({"communaute": "../..", "nom": "ok_nom", "donnees": b64.encode(png_de_test())}),
+    ] {
+        assert_eq!(a.executer("emoji_envoyer", corps.clone()).await.unwrap_err().genre, "invalide", "{corps}");
+    }
+    assert_eq!(a.executer("emoji_lire", json!({"communaute": cid, "id": "../../etc/passwd"})).await.unwrap_err().genre, "invalide");
+    assert_eq!(a.executer("emoji_lire", json!({"communaute": cid})).await.unwrap_err().genre, "invalide");
+    // Le serveur refuse ce que la page ne devrait de toute façon pas envoyer (ce n'est pas une image).
+    let e = a.executer("emoji_envoyer", json!({"communaute": cid, "nom": "pas_image", "donnees": b64.encode(b"hello world, not an image")})).await.unwrap_err();
+    assert_eq!(e.statut, Some(400), "{e:?}");
+}
+
+/// Garder un fichier fabriqué par la page (enregistrement d'appel, export de messages) : toujours dans « Téléchargements »,
+/// nom assaini, jamais d'écrasement ; et lister une conversation entière pour l'exporter.
+#[tokio::test]
+async fn fichiers_locaux_gardes_dans_telechargements_sans_ecraser() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let m = demarrer().await;
+    let p = poste();
+    let tele = p.dossier.join("telechargements-local");
+    let journal: Journal = Arc::default();
+    let j = journal.clone();
+    let em: Emetteur = Arc::new(move |nom, v| j.lock().unwrap().push((nom.to_string(), v)));
+    let a = Appli::nouvelle(p.dossier.clone(), p.coffre.clone(), em).avec_telechargements(tele.clone());
+    let code = m.code_premier();
+    a.executer("inscrire", json!({"adresse": m.url, "pseudo": "alice", "mot_de_passe": MDP, "code_invitation": code, "politique_acceptee": concord_protocole::VERSION_POLITIQUE, "age_confirme": true})).await.unwrap();
+
+    let r1 = a.executer("enregistrer_local", json!({"nom": "Appel avec bob.webm", "donnees": b64.encode(b"premier")})).await.unwrap();
+    let r2 = a.executer("enregistrer_local", json!({"nom": "Appel avec bob.webm", "donnees": b64.encode(b"second")})).await.unwrap();
+    let (c1, c2) = (std::path::PathBuf::from(r1["chemin"].as_str().unwrap()), std::path::PathBuf::from(r2["chemin"].as_str().unwrap()));
+    assert!(c1.starts_with(&tele) && c2.starts_with(&tele), "{c1:?} {c2:?}");
+    assert_ne!(c1, c2, "le deuxième fichier ne doit pas écraser le premier");
+    assert_eq!(std::fs::read(&c1).unwrap(), b"premier");
+    assert_eq!(std::fs::read(&c2).unwrap(), b"second");
+
+    // Un nom piégé reste dans Téléchargements.
+    let r3 = a.executer("enregistrer_local", json!({"nom": "../../evil.txt", "donnees": b64.encode(b"x")})).await.unwrap();
+    assert!(std::path::PathBuf::from(r3["chemin"].as_str().unwrap()).starts_with(&tele));
+    // Vide, mal encodé, champ inconnu : refusés.
+    for corps in [json!({"nom": "a.txt", "donnees": ""}), json!({"nom": "a.txt", "donnees": "%%%"}), json!({"nom": "a.txt", "donnees": b64.encode(b"x"), "dossier": "/tmp"})] {
+        assert!(a.executer("enregistrer_local", corps.clone()).await.is_err(), "{corps}");
+    }
+    // Une conversation vide se liste sans erreur ; un identifiant piégé est refusé.
+    let v = a.executer("mp_toutes", json!({"avec": "0123456789abcdef0123456789abcdef"})).await.unwrap();
+    assert_eq!(v, json!([]));
+    assert!(a.executer("mp_toutes", json!({"avec": "../x"})).await.is_err());
+}

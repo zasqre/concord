@@ -247,6 +247,12 @@ En pratique, Concord limite ce qu'il collecte : pseudo, empreinte du mot de pass
 2. Fais d'abord une sauvegarde, puis remplace le binaire et redémarre (`sudo systemctl restart concord`).
 3. La base porte un numéro de version (`PRAGMA user_version`) pour les futures évolutions du schéma ;
    ne reviens pas à un ancien binaire après avoir lancé un plus récent.
+4. **Passage à la 0.5.0** : le serveur passe tout seul la base au schéma **5** au premier démarrage (sondages, événements,
+   messages programmés, emojis, rôles automatiques, import de bots…). **Fais la sauvegarde avant** : il n'y a pas de retour
+   en arrière. Le serveur et les applications partagent le même « contrat » : mets à jour **le serveur d'abord, puis
+   les applications** (la carte de mise à jour s'en charge), et préviens les gens. Je n'ai pas testé un ancien client
+   contre le nouveau serveur. Le propriétaire du serveur (premier compte) peut tenir les listes de bots « vérifiés » et
+   « interdits » (Réglages de la communauté → Bots).
 
 ## 9. En cas de problème
 

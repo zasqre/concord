@@ -24,6 +24,9 @@ pub struct InfoMembre {
     /// Plus haute position de rôle. Le propriétaire est au-dessus de tout le monde.
     pub position: i32,
     pub sourdine_jusqua: Option<i64>,
+    /// Plafond de droits d'un bot importé : ce que la personne qui l'a approuvé lui a accordé, rien de plus,
+    /// quels que soient ses rôles et les réglages des salons.
+    pub plafond: Option<u64>,
 }
 
 impl InfoMembre {
@@ -110,6 +113,15 @@ pub fn info_membre(c: &Connection, communaute_id: &str, utilisateur: &str) -> Re
     if est_proprietaire {
         position = i32::MAX;
     }
+    // Un bot importé n'a jamais plus que ce qu'on a approuvé (voir `bots_import`).
+    let plafond: Option<u64> = c
+        .query_row("SELECT droits_max FROM bots WHERE utilisateur_id = ?1", [utilisateur], |r| r.get::<_, Option<i64>>(0))
+        .optional()?
+        .flatten()
+        .map(|p| p as u64 & TOUTES);
+    if let Some(p) = plafond {
+        base &= p;
+    }
     Ok(Some(InfoMembre {
         communaute_id: communaute_id.to_string(),
         utilisateur_id: utilisateur.to_string(),
@@ -119,6 +131,7 @@ pub fn info_membre(c: &Connection, communaute_id: &str, utilisateur: &str) -> Re
         base,
         position,
         sourdine_jusqua,
+        plafond,
     }))
 }
 
@@ -175,6 +188,9 @@ pub fn perms_salon(c: &Connection, m: &InfoMembre, salon_id: &str) -> Res<u64> {
         if t == "membre" && *id == m.utilisateur_id {
             p = (p & !r) | a;
         }
+    }
+    if let Some(plafond) = m.plafond {
+        p &= plafond;
     }
     // Sans le droit de voir un salon, on n'y a aucun autre droit.
     if p & VOIR_SALON == 0 {
@@ -335,6 +351,7 @@ mod tests {
             base,
             position,
             sourdine_jusqua: None,
+            plafond: None,
         }
     }
 

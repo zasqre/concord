@@ -110,7 +110,10 @@ l'autorisation « Réseau local » la première fois : accepte-la (*Réglages �
 | Compte Apple payant (99 $/an) | L'appli installée par Xcode dure un an au lieu de 7 jours, **TestFlight** permet de la donner à des amis, et l'App Store devient possible. |
 | Fichiers reçus | Rangés dans l'appli **Fichiers → Sur mon iPhone → Concord**. |
 | Partage d'écran | **Non disponible** pour **partager** le tien : iOS ne le permet pas dans une vue web. Le bouton reste visible, grisé, et explique pourquoi. Regarder celui des autres devrait marcher, mais n'a pas été essayé. Pour le rendre possible il faut une extension native « Broadcast » (ReplayKit) : voir IDEES.md. |
-| Notifications | Seulement quand l'appli est ouverte. Les notifications appli fermée demandent le compte payant et un service d'envoi : voir `docs/IDEES.md`. |
+| Notifications | Seulement quand l'appli est ouverte. Les notifications appli fermée demandent le compte payant et un service d'envoi : voir « Ce que la 0.5.0 ne fait pas sur iPhone » plus bas. |
+| Verrou de l'appli | **Par code** (Réglages → Sécurité), pas par Face ID : le code est demandé quand tu reviens dans l'appli, selon le délai choisi. C'est un rideau contre un regard ou une main indiscrète, pas un chiffrement : le vrai rempart reste le code de ton iPhone. |
+| Écrire sans réseau | Si la connexion saute (métro, ascenseur), tes messages texte attendent dans un bandeau « en attente d'envoi » et partent seuls au retour du réseau. Les fichiers et messages vocaux, non. L'appli a toujours besoin d'internet pour **démarrer**. |
+| Enregistrer un appel | Disponible pour un appel **à deux**, avec l'accord de l'autre. Non testé sur iPhone (voir plus bas). Le fichier est rangé dans **Fichiers → Sur mon iPhone → Concord**. |
 | Appels, vidéo | Micro et caméra : l'iPhone demande l'autorisation à la première utilisation. |
 | iPhone en mode paysage | Au-delà de 700 px de large, l'interface reprend la disposition à deux colonnes du Mac. |
 
@@ -127,6 +130,27 @@ l'autorisation « Réseau local » la première fois : accepte-la (*Réglages �
    avec un clavier simulé, pas avec le vrai.
 5. L'**encoche** et la **barre d'accueil** : marges simulées dans le navigateur, pas mesurées sur l'iPhone 17 Pro.
 6. Le **mode direct** (`ios dev`) : demande l'accès au réseau local.
+7. **Nouveautés 0.5.0 dans la vue web de l'iPhone** : l'enregistrement d'un appel (`MediaRecorder` en WebM n'est pas
+   garanti sur toutes les versions d'iOS : si ça ne marche pas, l'appli le dit et l'appel continue normalement), la
+   réduction de bruit du micro, le voile du verrou au retour dans l'appli, et le rideau « en attente d'envoi ».
+
+## Ce que la 0.5.0 ne fait pas sur iPhone (et ce qu'il faudrait)
+
+Ces trois idées demandent des choses que je ne peux ni obtenir ni tester d'ici. Voici la marche à suivre si tu les veux.
+
+**Notifications quand l'appli est fermée (et appels qui sonnent)**
+1. Un compte **Apple Developer payant** (99 $/an) : les notifications push (APNs) n'existent pas avec le compte gratuit.
+2. Activer la capacité *Push Notifications* (et *Background Modes → Remote notifications*) dans Xcode, onglet *Signing & Capabilities*.
+3. Un petit service qui parle à APNs avec une clé `.p8` du compte Apple. Pour garder le secret des messages, il ne doit
+   envoyer **qu'un réveil** (« tu as quelque chose de nouveau », sans texte) ; l'appli se réveille et lit le message
+   elle-même. Sinon, Apple voit le contenu.
+4. Pour les appels qui sonnent comme un vrai appel : *PushKit* + *CallKit* (extension native en Swift).
+Rien de cela n'est dans le code : je ne veux pas livrer une moitié de système qui enverrait des métadonnées sans que tu l'aies décidé.
+
+**Face ID pour le verrou** : demande un plugin natif (`LocalAuthentication`) et un vrai iPhone pour l'essayer. Aujourd'hui, le verrou est un code.
+
+**Partager une photo ou une page vers Concord** (feuille de partage d'iOS) : demande une *Share Extension* dans Xcode
+(nouvelle cible), qui dépose le fichier dans un dossier partagé (*App Group*) que l'appli lit au retour. Faisable, non testable ici.
 
 ## Si ça ne marche pas
 

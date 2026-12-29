@@ -156,10 +156,10 @@ export async function chargerPlusAnciens(salonId) {
 
 const nonce = () => crypto.randomUUID().replaceAll("-", "").slice(0, 24);
 
-export async function envoyerMessage(texte, { reponseA = null, filDe = null, aussiDansSalon = false, fichiers = [] } = {}) {
+export async function envoyerMessage(texte, { reponseA = null, filDe = null, aussiDansSalon = false, fichiers = [], nonce: nonceFixe = null } = {}) {
   const salon = D.salonActuel();
   if (!salon) return null;
-  const corps = { texte, nonce: nonce() };
+  const corps = { texte, nonce: nonceFixe ?? nonce() };
   if (fichiers.length) corps.fichiers = fichiers;
   if (reponseA) corps.reponse_a = reponseA;
   if (filDe) { corps.fil_de = filDe; corps.aussi_dans_salon = aussiDansSalon; }

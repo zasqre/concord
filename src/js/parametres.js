@@ -20,9 +20,10 @@ import { remplirPeripheriques, quitterPagePeripheriques, initPeripheriques } fro
 const majPlage = (i) => i.style.setProperty("--p", `${((Number(i.value) - Number(i.min)) / (Number(i.max) - Number(i.min))) * 100}%`);
 import { remplirPageDonnees } from "./rgpd.js";
 import { estIos } from "./plateforme.js";
+import { dessinerReglagesVerrou } from "./verrou.js";
 
 const { etat } = D;
-const PAGES = ["compte", "donnees", "apparence", "notifications", "audio", "maj"];
+const PAGES = ["compte", "donnees", "securite", "apparence", "notifications", "audio", "maj"];
 let crochets = {}; // fonctions fournies par main.js (changer de thème, appliquer les animations…)
 let dernierFocus = null;
 
@@ -43,6 +44,8 @@ async function remplirPage(nom) {
   } else if (nom === "donnees") {
     remplirPageDonnees();
     $("#export-etat").textContent = "";
+  } else if (nom === "securite") {
+    await dessinerReglagesVerrou($("#securite-contenu"));
   } else if (nom === "audio") {
     await remplirPeripheriques();
   } else if (nom === "apparence") {

@@ -276,7 +276,7 @@ pub async fn icone_retirer(State(e): State<E>, auth: Auth, Path(comm): Path<Stri
 
 // ───────────────────────────── Lecture ─────────────────────────────
 
-fn reponse_image(mime: &str, octets: Vec<u8>) -> Res<Response> {
+pub(crate) fn reponse_image(mime: &str, octets: Vec<u8>) -> Res<Response> {
     let mut rep = (StatusCode::OK, octets).into_response();
     let h = rep.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_str(mime).map_err(|_| Erreur::interne())?);

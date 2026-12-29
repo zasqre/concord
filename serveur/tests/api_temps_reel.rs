@@ -238,7 +238,7 @@ async fn salons_vocaux() {
     drop(wc);
     wo.attendre(|e| matches!(e, Evenement::VoixEtat { participants, .. } if participants.len() == 2)).await;
     // Micro et caméra.
-    wb.envoyer(CommandeWs::VoixEtat { muet: true, sourd: false, camera: true, ecran: false }).await;
+    wb.envoyer(CommandeWs::VoixEtat { muet: true, sourd: false, camera: true, ecran: false, main: false }).await;
     wo.attendre(|e| matches!(e, Evenement::VoixEtat { participants, .. } if participants.iter().any(|p| p.utilisateur_id == b.id && p.muet && p.camera))).await;
 }
 
@@ -264,7 +264,7 @@ async fn moderation_vocale_et_droits_de_parole() {
     wb.envoyer(CommandeWs::VoixRejoindre { salon_id: conf.clone() }).await;
     wo.attendre(|e| matches!(e, Evenement::VoixEtat { participants, .. } if participants.iter().any(|p| p.utilisateur_id == b.id && p.muet_force))).await;
     // Il ne peut pas allumer sa caméra.
-    wb.envoyer(CommandeWs::VoixEtat { muet: false, sourd: false, camera: true, ecran: false }).await;
+    wb.envoyer(CommandeWs::VoixEtat { muet: false, sourd: false, camera: true, ecran: false, main: false }).await;
     wb.attendre(|e| est_erreur(e, "voix_etat")).await;
     // Un membre ordinaire ne peut pas couper les autres.
     wb.envoyer(CommandeWs::VoixCouper { salon_id: conf.clone(), utilisateur_id: o.id.clone(), muet: true }).await;
